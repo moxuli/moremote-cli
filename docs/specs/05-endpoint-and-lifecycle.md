@@ -207,11 +207,19 @@ Foreground run requires no installed service and owns an authenticated local IPC
 
 Explicit service-install/update/uninstall use --yes. macOS LaunchAgent, Linux systemd user unit (XDG_CONFIG_HOME respected), and Windows least-privilege current-user logon task are separate optional platform adapters. Windows ownership probing requires built-in PowerShell; no administrator Windows Service is claimed. Files/registrations bind to the companion data-directory hash; mismatched ownership or unavailable managers fail honestly. Only companion-owned resources are removable. No official service, daemon data, history or credentials are altered.
 
-The Windows task allows battery startup and continuation, and retries abnormal
-exits. A running current CLI may update those settings in place on an existing
-enabled task whose complete native definition still matches the original template,
-including ownership, action and current-user logon principal. The migration cannot create or enable
-a task or start it by re-registration. Package install and App host pairing
+The Windows task starts its retained Node entry through a console-free launcher
+built from the bundled C# source with the system .NET Framework compiler.
+The launcher and its build are private to the managed installation. The
+launcher waits for the child and propagates its exit status. When the native
+launcher is terminated, the closed input pipe releases IPC to the retained
+supervisor so it can drain. The task allows battery startup and continuation
+and retries
+abnormal exits. A running current CLI may upgrade an enabled owned task whose
+complete native definition matches a stock template. It retains the action's
+Node executable, entry and data directory. The CLI confirms the native action
+before publishing the new ownership record. A retry can complete that record
+after an interrupted update. The migration cannot create or enable a task or
+start it by re-registration. Package install and App host pairing
 never create a task. Local Paseo process supervision runs independently of relay
 control polls or backoff. Authentication and relay control still precede
 companion actions. Explicit targets remain outside local supervision.

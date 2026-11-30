@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Start the Windows sign-in companion without a visible console. Migrate enabled owned stock tasks in place while preserving their retained Node entry and failure recovery.
+
 ## 0.1.15 — 2026-11-27
 
 - Keep the conversation name on finished and failed Live Activities when workspace metadata is still unavailable. Recover a missing title from the same verified Paseo completion read used by notifications.

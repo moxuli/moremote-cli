@@ -30,6 +30,9 @@ if(program==='launchctl'&&args[0]==='print'){
 }else if(program==='systemctl'&&args.includes('show')){
  console.log('LoadState='+(state.registered?'loaded':'not-found')+'\\nActiveState='+(state.active?'active':'inactive')+'\\nFragmentPath='+(state.registered?state.path:''));
 }else if(program==='powershell.exe'){
+ if(args.includes('-EncodedCommand')&&typeof state.migrationReceipt==='string'){
+  console.log(state.migrationReceipt);process.exit(0);
+ }
  if(!state.registered)process.exit(3);
  console.log(state.content);
 }else{
@@ -48,9 +51,9 @@ if(program==='launchctl'&&args[0]==='print'){
 `;
  for(const program of ['launchctl','systemctl','powershell.exe','schtasks']){const file=join(bin,program);await writeFile(file,script);await chmod(file,0o700)}
  const entry=join(dir,'moremote-cli.js');await writeFile(entry,'console.log("synthetic CLI");\n');
- async function select(platform:string,registered=false,options:{error?:boolean;createError?:boolean;path?:string;content?:string}={}){
+ async function select(platform:string,registered=false,options:{error?:boolean;createError?:boolean;path?:string;content?:string;migrationReceipt?:string}={}){
   const def=serviceDefinition(platform,home,process.execPath,entry,data);
-  await writeFile(state,JSON.stringify({registered,active:registered,path:options.path??def.path,content:options.content??def.content,error:options.error??false,createError:options.createError??false}));
+  await writeFile(state,JSON.stringify({registered,active:registered,path:options.path??def.path,content:options.content??def.content,error:options.error??false,createError:options.createError??false,migrationReceipt:options.migrationReceipt}));
   return def;
  }
  async function commands(){try{return (await readFile(log,'utf8')).trim().split('\n').filter(Boolean).map(line=>JSON.parse(line))}catch(error){if(error instanceof Error&&'code' in error&&error.code==='ENOENT')return [];throw error}}
@@ -250,6 +253,8 @@ test('Windows login task can run on battery and retries abnormal exits',()=>{
  const def=serviceDefinition('win32','fixture-home',process.execPath,'fixture-entry','fixture-data');
  assert.match(def.content,/<LogonTrigger>/);
  assert.match(def.content,/<LogonType>InteractiveToken<\/LogonType>/);
+ assert.match(def.content,/<Command>[^<]*windows-launcher-[a-f0-9]{16}[^<]*moremote-service\.exe<\/Command>/i);
+ assert.match(def.content,/<Arguments>&quot;[^<]+&quot; &quot;fixture-entry&quot; &quot;run&quot;/);
  assert.match(def.content,/<DisallowStartIfOnBatteries>false<\/DisallowStartIfOnBatteries>/);
  assert.match(def.content,/<StopIfGoingOnBatteries>false<\/StopIfGoingOnBatteries>/);
  assert.match(def.content,/<RestartOnFailure><Interval>PT1M<\/Interval><Count>3<\/Count><\/RestartOnFailure>/);
@@ -272,5 +277,34 @@ test('automatic Windows repair only submits an exact legacy ownership definition
   assert.deepEqual(call.args.slice(0,3),['-NoProfile','-NonInteractive','-EncodedCommand']);
   assert.match(Buffer.from(call.args[3],'base64').toString('utf16le'),/RegisterTaskDefinition\('MoRemoteCLI', \$definition, 52,/);
   assert.equal(await readFile(def.path,'utf16le'),legacy);
+ }finally{await f.close()}
+});
+
+
+test('Windows startup adoption wraps the retained Node action only after Scheduler confirms it', executableFixtures, async()=>{
+ const f=await fixture();
+ try{
+  const def=await f.select('win32',true,{migrationReceipt:''});
+  const node='C:\\Tools\\node.exe',entry='C:\\MoRemote Kept\\bin\\moremote-service.js';
+  const target=serviceDefinition('win32',f.home,node,entry,f.data);
+  const legacy=target.content
+   .replace(/<Command>.*?<\/Command>/,'<Command>'+node+'</Command>')
+   .replace(/<Arguments>.*?<\/Arguments>/,'<Arguments>'+[entry,'run','--data-dir',f.data]
+    .map(value=>'&quot;'+value+'&quot;').join(' ')+'</Arguments>');
+  await writeDefinition({...def,content:legacy});
+  await migrateWindowsLoginRecovery(def);
+  assert.equal(await readFile(def.path,'utf16le'),legacy);
+  const [refused]=await f.commands();
+  const script=Buffer.from(refused.args[3],'base64').toString('utf16le');
+  assert.match(script,/\$definition\.Actions\.Item\(1\)\.Path = \$target\.Actions\.Item\(1\)\.Path/);
+  assert.match(script,/\$current\.Definition\.XmlText -cne \$original/);
+  await f.select('win32',true,{migrationReceipt:'MOREMOTE_TASK_WINDOWLESS'});
+  await writeDefinition({...def,content:legacy});
+  await migrateWindowsLoginRecovery(def);
+  assert.equal(await readFile(def.path,'utf16le'),target.content);
+  const readBack=await readFile(def.path,'utf16le');
+  await migrateWindowsLoginRecovery(def);
+  assert.equal(await readFile(def.path,'utf16le'),readBack);
+  assert.equal((await f.commands()).filter(call=>call.args.includes('-EncodedCommand')).length,2);
  }finally{await f.close()}
 });

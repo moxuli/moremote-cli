@@ -25,7 +25,9 @@ async function main(){
   const selectedPackage=currentSetup?JSON.parse(await readFile(join(dirname(dirname(entry)),'package.json'),'utf8')):undefined;
   const selectedSetup=selectedPackage?.moremote?.localEnrollment===1&&selectedPackage.moremote.configBytes>=currentPackage.moremote.configBytes;
   if((!currentSetup||selectedSetup)&&await realpath(entry)!==await realpath(fileURLToPath(import.meta.url))){
-   const child=spawn(process.execPath,[entry,...args],{stdio:['inherit','inherit','inherit','ipc'],shell:false,windowsHide:true});
+   const background=process.platform==='win32'&&process.env.MOREMOTE_BACKGROUND_SERVICE==='1';
+   const child=spawn(process.execPath,[entry,...args],{stdio:background ? ['ignore','pipe','pipe','ipc'] : ['inherit','inherit','inherit','ipc'],shell:false,windowsHide:true});
+   if(background){child.stdout?.pipe(process.stdout,{end:false});child.stderr?.pipe(process.stderr,{end:false})}
    const result=Promise.withResolvers();child.once('error',result.reject);child.once('exit',code=>result.resolve(code??1));
    const ready=message=>{if(message&&typeof message==='object'&&message.kind==='moremote-ready'&&typeof message.version==='string'&&process.send&&process.connected)process.send({kind:'moremote-ready',version:message.version},undefined,undefined,()=>{})};
    child.on('message',ready);

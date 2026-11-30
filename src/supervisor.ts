@@ -7,7 +7,9 @@ import {requestControl,runtimeHasLiveOwner} from './control.js';
 
 export interface ManagedRuntime {child:ChildProcess;exit:Promise<number>;ready:()=>boolean;closed:()=>boolean}
 export function launchRuntime(entry:string,dir:string,onReady:()=>void=()=>{}):ManagedRuntime{
- const child=spawn(process.execPath,[entry,'run','--data-dir',dir],{stdio:['ignore','inherit','inherit','ipc'],windowsHide:true,env:{...process.env,MOREMOTE_MANAGED_CHILD:'1'}});
+ const background=process.platform==='win32'&&process.env.MOREMOTE_BACKGROUND_SERVICE==='1';
+ const child=spawn(process.execPath,[entry,'run','--data-dir',dir],{stdio:background ? ['ignore','pipe','pipe','ipc'] : ['ignore','inherit','inherit','ipc'],windowsHide:true,env:{...process.env,MOREMOTE_MANAGED_CHILD:'1'}});
+ if(background){child.stdout?.pipe(process.stdout,{end:false});child.stderr?.pipe(process.stderr,{end:false})}
  let ready=false,closed=false;const exit=Promise.withResolvers<number>();
  child.on('message',message=>{if(!ready&&message&&typeof message==='object'&&'kind' in message&&message.kind==='moremote-ready'){ready=true;onReady()}});
  child.once('error',()=>{closed=true;exit.resolve(1)});child.once('exit',code=>{closed=true;exit.resolve(code??1)});

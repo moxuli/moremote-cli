@@ -33,10 +33,11 @@ attempt non-interactive `loginctl --no-ask-password enable-linger`; macOS Launch
 set `AbandonProcessGroup`. The local watchdog was introduced in CLI 0.1.10.
 It now checks the owned local daemon independently of cloud availability.
 
-On Windows, the owned background task starts after the current user signs in.
-New tasks can start on battery and restart after abnormal exit. When the
-updated runtime next runs, it repairs the default settings of an existing
-enabled owned login task in place. Disabled, missing and customized tasks are
+On Windows, the owned background task uses a windowless launcher after the
+current user signs in. The CLI builds the bundled launcher using the system
+.NET Framework compiler and stores it in private managed state. It can start on
+battery and restart after abnormal exit. When the updated runtime next runs, it
+upgrades existing enabled owned tasks with stock settings in place. Disabled, missing and customized tasks are
 left alone. Installing the npm package or saving a host in the App does not
 register a background task. Existing CLI users without a task can run
 `moremote-cli service-install --yes` once to enable sign-in startup without
