@@ -135,8 +135,15 @@ async function registration(def:ServiceDefinition,content:string|undefined):Prom
   let raw:string;
   try{raw=await command('powershell.exe',['-NoProfile','-NonInteractive','-Command',windowsQuery],true)}
   catch(error){if(error instanceof CommandFailure&&error.status===3)return 'absent';throw error}
-  const expected=content??def.content;
-  if(!raw.includes(marker(def))||!xmlValue(raw,'Command')||xmlValue(raw,'Command')!==xmlValue(expected,'Command')||xmlValue(raw,'Arguments')!==xmlValue(expected,'Arguments'))throw Error('FOREIGN_SERVICE_REGISTRATION');
+  const executable=xmlValue(raw,'Command'),args=xmlValue(raw,'Arguments');
+  if(!raw.includes(marker(def))||!executable||!args)throw Error('FOREIGN_SERVICE_REGISTRATION');
+  const matches=(expected:string)=>executable===xmlValue(expected,'Command')&&args===xmlValue(expected,'Arguments');
+  if(!matches(content??def.content)){
+   // Scheduler may have committed the action before the matching local
+   // record was published. Recognize only the exact deterministic successor.
+   const migration=content&&windowsMigration(def,content);
+   if(!migration||!matches(migration.target.content))throw Error('FOREIGN_SERVICE_REGISTRATION');
+  }
  }else throw Error('UNSUPPORTED_SERVICE_PLATFORM');
  return 'registered';
 }
@@ -157,16 +164,12 @@ function withWindowsAction(content:string,executable:string,args:string){
   .replace(/<Command>.*?<\/Command>/,()=>'<Command>'+xml(executable)+'</Command>')
   .replace(/<Arguments>.*?<\/Arguments>/,()=>'<Arguments>'+xml(args)+'</Arguments>');
 }
-export async function migrateWindowsLoginRecovery(def:ServiceDefinition):Promise<void>{
- if(def.platform!=='win32')return;
- await withWindowsTaskLock(def,async()=>{
-  const file=await ownedFile(def);
-  if(!file)return;
-  const executable=xmlValue(file.content,'Command'),args=xmlValue(file.content,'Arguments');
+function windowsMigration(def:ServiceDefinition,content:string){
+  const executable=xmlValue(content,'Command'),args=xmlValue(content,'Arguments');
   if(!executable||!args)return;
   const current=withWindowsAction(def.content,executable,args);
   const legacy=current.replace(windowsLoginRecoverySettings,'');
-  if(file.content!==legacy&&file.content!==current)return;
+  if(content!==legacy&&content!==current)return;
 
   const entry=args.match(/^"([^"]+)" /)?.[1];
   const directNode=win32.isAbsolute(executable)&&win32.basename(executable).toLowerCase()==='node.exe';
@@ -177,9 +180,19 @@ export async function migrateWindowsLoginRecovery(def:ServiceDefinition):Promise
 
   // The retained entry and its arguments stay identical across the action update.
   const data=dirname(def.path);
-  await verifyWindowsLauncher(data);
   const action=windowsServiceAction(data,executable,args);
   const target={...def,content:withWindowsAction(current,action.command,action.args)};
+  return {legacy,target};
+}
+export async function migrateWindowsLoginRecovery(def:ServiceDefinition):Promise<void>{
+ if(def.platform!=='win32')return;
+ await withWindowsTaskLock(def,async()=>{
+  const file=await ownedFile(def);
+  if(!file)return;
+  const migration=windowsMigration(def,file.content);
+  if(!migration)return;
+  const {legacy,target}=migration;
+  await verifyWindowsLauncher(dirname(def.path));
   const script=windowsLoginRecoveryMigration(legacy,target.content);
   const receipt=await command('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],true,8000);
   // A later run can finish publishing the record if the native update happened

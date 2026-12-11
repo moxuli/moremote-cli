@@ -112,3 +112,21 @@ test('refused configuration never creates a companion directory inside Paseo', a
     await rm(home, {recursive:true, force:true});
   }
 });
+
+test('an unavailable Paseo home never prevents companion shutdown or cloud disable', {skip:process.platform==='win32'}, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'mr-stop-'));
+  try {
+    const f=await fixture(home);
+    const paseo=join(home,'paseo');
+    assert.equal((await f.cli(['configure','--paseo-startup','external'])).code,0);
+    await symlink(paseo,paseo);
+    for(const command of ['stop','cloud-disable']) {
+      const result=await f.cli([command]);
+      assert.equal(result.code,0,result.error);
+    }
+    const saved=JSON.parse(await readFile(join(home,'state','config.json'),'utf8'));
+    assert.equal(saved.cloudEnabled,false);
+    assert.equal(saved.paseoStartup,'external');
+    await f.verify();
+  } finally {await rm(home,{recursive:true,force:true})}
+});

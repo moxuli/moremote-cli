@@ -1,3 +1,4 @@
+import { inspectResource } from './resources.js';
 import { parseArgs } from 'node:util';
 import { resolve,join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,7 +53,10 @@ async function main(){
  if(action!=='check'&&!supportedNode)throw Error('NODE_24_13_REQUIRED');
  if(args['paseo-startup']!==undefined&&action!=='configure')throw Error('INVALID_ARGUMENTS');
  const dir=resolve(args['data-dir']||dataDirectory());const config=await loadConfig(dir);const definition=currentDefinition(fileURLToPath(new URL('../bin/moremote-cli.js',import.meta.url)),dir);
- assertSeparateHome(dir,config.paseoHome);
+ const createsState = ['run','setup','configure','pair','unpair','service-install','update','auto-update'].includes(action);
+ if(createsState || (action==='cloud-disable' && !inspectResource(join(dir,'config.json'),'file',true))){
+  assertSeparateHome(dir,config.paseoHome);
+ }
  if(action==='configure'&&args['paseo-home'])assertSeparateHome(dir,args['paseo-home']);
  const selected=readUpdateState(dir);
  if(action==='check'){const checks:{name:string;ok:boolean;code?:string}[]=[{name:'node24.13+',ok:supportedNode},{name:'configuration',ok:!!config.target||!!config.paseoHome},{name:'cloud-opt-in',ok:!config.cloudEnabled||!!config.apiOrigin}];if(args.connect){let official:OfficialClient|undefined;try{official=new OfficialClient(config);await official.connect();checks.push({name:'official-read-only-connection',ok:true});checks.push({name:'explicit-event-subscriptions',ok:official.info()?.features?.explicitEventSubscriptions===true})}catch{checks.push({name:'official-read-only-connection',ok:false,code:'OFFICIAL_CONNECTION_FAILED'})}finally{await official?.close()}}console.log(JSON.stringify({ok:checks.every(c=>c.ok),checks},null,2));if(checks.some(c=>!c.ok))process.exitCode=1;return}
@@ -94,7 +98,7 @@ async function main(){
   return withOfflineOwner(dir,async()=>{
    const latest=await loadConfig(dir);
    latest.cloudEnabled=false;
-   await saveConfig(dir,latest);
+   await saveConfig(dir,latest,'disable');
    const journal=new OperationJournal(join(dir,'journal.sqlite'));
    const failures:string[]=[];
    try {
@@ -103,7 +107,7 @@ async function main(){
      pair.active=false;
      pair.revokedAt??=Date.now();
     }
-    await saveConfig(dir,latest);
+    await saveConfig(dir,latest,'disable');
     for(const pair of latest.pairs){
      try {
       const origin=pair.apiOrigin||latest.apiOrigin;

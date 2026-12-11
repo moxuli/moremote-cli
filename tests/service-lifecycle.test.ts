@@ -290,10 +290,19 @@ test('Windows startup adoption wraps the retained Node action only after Schedul
    .replace(/<Command>.*?<\/Command>/,'<Command>'+node+'</Command>')
    .replace(/<Arguments>.*?<\/Arguments>/,'<Arguments>'+[entry,'run','--data-dir',f.data]
     .map(value=>'&quot;'+value+'&quot;').join(' ')+'</Arguments>');
+  // An interrupted publication leaves the exact new action paired with
+  // the old local record. A different action still has to be rejected.
+  await writeDefinition({...def,content:legacy});
+  await f.select('win32',true,{content:target.content.replace('node.exe','other.exe')});
+  await assert.rejects(stopService(def),/FOREIGN_SERVICE_REGISTRATION/);
+  await f.select('win32',true,{content:target.content});
+  await stopService(def);
+  assert.ok((await f.commands()).some(call=>call.program==='schtasks'&&call.args[0]==='/End'));
+  await f.select('win32',true,{migrationReceipt:''});
   await writeDefinition({...def,content:legacy});
   await migrateWindowsLoginRecovery(def);
   assert.equal(await readFile(def.path,'utf16le'),legacy);
-  const [refused]=await f.commands();
+  const refused=(await f.commands()).find(call=>call.args.includes('-EncodedCommand'));
   const script=Buffer.from(refused.args[3],'base64').toString('utf16le');
   assert.match(script,/\$definition\.Actions\.Item\(1\)\.Path = \$target\.Actions\.Item\(1\)\.Path/);
   assert.match(script,/\$current\.Definition\.XmlText -cne \$original/);
