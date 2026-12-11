@@ -74,10 +74,10 @@ export function assertSeparateHome(dir: string, paseoHome: string) {
   rejectOverlap(physicalPath(dir), physicalPath(paseoHome));
 }
 
-export async function saveConfig(dir:string,config:Config,purpose?:'disable'){
+export async function saveConfig(dir:string,config:Config,purpose?:'revoke'){
   // Revocation only writes back an existing, owned configuration. It must
   // remain available if the official home is no longer mounted or readable.
-  if (purpose === 'disable' && !config.cloudEnabled && inspectResource(join(dir,'config.json'),'file',true)) {
+  if (purpose === 'revoke' && inspectResource(join(dir,'config.json'),'file',true)) {
     rejectOverlap(dir, config.paseoHome);
   } else {
     assertSeparateHome(dir, config.paseoHome);

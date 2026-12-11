@@ -119,7 +119,22 @@ test('an unavailable Paseo home never prevents companion shutdown or cloud disab
     const f=await fixture(home);
     const paseo=join(home,'paseo');
     assert.equal((await f.cli(['configure','--paseo-startup','external'])).code,0);
+    const configPath=join(home,'state','config.json');
+    const initial=JSON.parse(await readFile(configPath,'utf8'));
+    const pairId='22222222-2222-4222-8222-222222222222';
+    initial.pairs=[{pairId,active:true,apiOrigin:'http://127.0.0.1:1',
+      rootKey:Buffer.alloc(32,2).toString('base64url'),hostToken:Buffer.alloc(32,3).toString('base64url')}];
+    initial.allowLoopbackHttp=true;
+    await writeFile(configPath,JSON.stringify(initial));
     await symlink(paseo,paseo);
+    const retarget=['configure','--paseo-home',join(home,'new-paseo')];
+    assert.notEqual((await f.cli(retarget)).code,0);
+    // Cloud is deliberately unavailable. The local revocation must still commit.
+    await f.cli(['unpair','--pair-id',pairId]);
+    const revoked=JSON.parse(await readFile(configPath,'utf8'));
+    assert.equal(revoked.pairs[0].active,false);
+    assert.ok(revoked.pairs[0].revokedAt);
+    await writeFile(configPath,JSON.stringify({...revoked,pairs:[]}));
     for(const command of ['stop','cloud-disable']) {
       const result=await f.cli([command]);
       assert.equal(result.code,0,result.error);
@@ -127,6 +142,8 @@ test('an unavailable Paseo home never prevents companion shutdown or cloud disab
     const saved=JSON.parse(await readFile(join(home,'state','config.json'),'utf8'));
     assert.equal(saved.cloudEnabled,false);
     assert.equal(saved.paseoStartup,'external');
+    assert.equal((await f.cli(retarget)).code,0);
+    assert.equal(JSON.parse(await readFile(configPath,'utf8')).paseoHome,retarget[2]);
     await f.verify();
   } finally {await rm(home,{recursive:true,force:true})}
 });

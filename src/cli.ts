@@ -53,11 +53,12 @@ async function main(){
  if(action!=='check'&&!supportedNode)throw Error('NODE_24_13_REQUIRED');
  if(args['paseo-startup']!==undefined&&action!=='configure')throw Error('INVALID_ARGUMENTS');
  const dir=resolve(args['data-dir']||dataDirectory());const config=await loadConfig(dir);const definition=currentDefinition(fileURLToPath(new URL('../bin/moremote-cli.js',import.meta.url)),dir);
- const createsState = ['run','setup','configure','pair','unpair','service-install','update','auto-update'].includes(action);
- if(createsState || (action==='cloud-disable' && !inspectResource(join(dir,'config.json'),'file',true))){
-  assertSeparateHome(dir,config.paseoHome);
+ const createsState = ['run','setup','configure','pair','service-install','update','auto-update'].includes(action);
+ const revoking = action==='cloud-disable' || action==='unpair';
+ if(createsState || (revoking && !inspectResource(join(dir,'config.json'),'file',true))){
+  const home = action==='configure' && args['paseo-home'] ? args['paseo-home'] : config.paseoHome;
+  assertSeparateHome(dir,home);
  }
- if(action==='configure'&&args['paseo-home'])assertSeparateHome(dir,args['paseo-home']);
  const selected=readUpdateState(dir);
  if(action==='check'){const checks:{name:string;ok:boolean;code?:string}[]=[{name:'node24.13+',ok:supportedNode},{name:'configuration',ok:!!config.target||!!config.paseoHome},{name:'cloud-opt-in',ok:!config.cloudEnabled||!!config.apiOrigin}];if(args.connect){let official:OfficialClient|undefined;try{official=new OfficialClient(config);await official.connect();checks.push({name:'official-read-only-connection',ok:true});checks.push({name:'explicit-event-subscriptions',ok:official.info()?.features?.explicitEventSubscriptions===true})}catch{checks.push({name:'official-read-only-connection',ok:false,code:'OFFICIAL_CONNECTION_FAILED'})}finally{await official?.close()}}console.log(JSON.stringify({ok:checks.every(c=>c.ok),checks},null,2));if(checks.some(c=>!c.ok))process.exitCode=1;return}
  if(action==='status'){const installed=selected?false:await packageManaged();console.log(JSON.stringify({version:VERSION,configured:!!config.target,paseoStartup:paseoStartup(config),cloudEnabled:config.cloudEnabled,apiOrigin:config.apiOrigin||null,pairings:config.pairs.map(p=>({pairId:p.pairId,apiOrigin:p.apiOrigin||config.apiOrigin||null,active:p.active,revokedAt:p.revokedAt||null,expiresAt:p.expiresAt||null})),runtime:await requestControl(dir,'status'),service:await serviceStatus(definition),updates:selected??{enabled:installed,reason:installed?'MANAGED_BOOTSTRAP_REQUIRED':'SOURCE_CHECKOUT_MANUAL'}},null,2));return}
@@ -89,7 +90,7 @@ async function main(){
  if(action==='pair'){if(config.pairs.length>=16)throw Error('PAIRING_LIMIT');const origin=validateOrigin(config.apiOrigin??DEFAULT_API_ORIGIN,config.allowLoopbackHttp);const official=new OfficialClient(config);try{await official.connect();const info=official.info()!;config.apiOrigin=origin;config.cloudEnabled=true;config.daemonServerId=info.serverId;const {pair,offer}=makeOffer(origin);pair.daemonServerId=info.serverId;config.pairs.push(pair);await saveConfig(dir,config);const cloud=new CloudClient(origin,pair.pairId,pair.hostToken,config.allowLoopbackHttp);await cloud.create({pairId:pair.pairId,hostTokenHash:tokenHash(pair.hostToken),enrollmentTokenHash:tokenHash(pair.enrollmentToken!),expiresAt:pair.expiresAt});
  const offerJSON=JSON.stringify(offer);if(args.json)console.log(offerJSON);else{const link='moremote://enhance#'+Buffer.from(offerJSON).toString('base64url');console.log('Secret one-phone offer; scan privately. Expires in ten minutes.');console.log(await QRCode.toString(link,{type:'terminal',small:true}));console.log(link);}
  while(Date.now()<pair.expiresAt!){if(await activatePending(config,dir,pair,cloud,info.serverId,info.hostname??undefined)){console.error('Pairing activated. Run the CLI to deliver encrypted state/actions.');return}await sleep(3000)}throw Error('PAIRING_EXPIRED');}finally{await official.close()} }
- if(action==='unpair'){const pair=config.pairs.find(p=>p.pairId===args['pair-id']);const origin=pair?.apiOrigin||config.apiOrigin;if(!pair||!origin)throw Error('EXACT_PAIR_REQUIRED');const journal=new OperationJournal(join(dir,'journal.sqlite'));try{journal.revokePair(pair.pairId)}finally{journal.close()}pair.active=false;pair.revokedAt??=Date.now();await saveConfig(dir,config);await new CloudClient(origin,pair.pairId,pair.hostToken,config.allowLoopbackHttp).revoke();console.log('Exact phone pairing disabled locally and relay-revoked; other pairings and official data unchanged. Protected keys retained for final control receipts.');return}
+ if(action==='unpair'){const pair=config.pairs.find(p=>p.pairId===args['pair-id']);const origin=pair?.apiOrigin||config.apiOrigin;if(!pair||!origin)throw Error('EXACT_PAIR_REQUIRED');const journal=new OperationJournal(join(dir,'journal.sqlite'));try{journal.revokePair(pair.pairId)}finally{journal.close()}pair.active=false;pair.revokedAt??=Date.now();await saveConfig(dir,config,'revoke');await new CloudClient(origin,pair.pairId,pair.hostToken,config.allowLoopbackHttp).revoke();console.log('Exact phone pairing disabled locally and relay-revoked; other pairings and official data unchanged. Protected keys retained for final control receipts.');return}
   });
  }
  if(action==='cloud-disable'){
@@ -98,7 +99,7 @@ async function main(){
   return withOfflineOwner(dir,async()=>{
    const latest=await loadConfig(dir);
    latest.cloudEnabled=false;
-   await saveConfig(dir,latest,'disable');
+   await saveConfig(dir,latest,'revoke');
    const journal=new OperationJournal(join(dir,'journal.sqlite'));
    const failures:string[]=[];
    try {
@@ -107,7 +108,7 @@ async function main(){
      pair.active=false;
      pair.revokedAt??=Date.now();
     }
-    await saveConfig(dir,latest,'disable');
+    await saveConfig(dir,latest,'revoke');
     for(const pair of latest.pairs){
      try {
       const origin=pair.apiOrigin||latest.apiOrigin;
