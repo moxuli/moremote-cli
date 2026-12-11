@@ -70,8 +70,7 @@ container geometry and still requires isolated moving glyph pixels. Initial
 unknown numeric system errors and directory-start timeouts are not erased. The
 DEBUG reconnect factory now owns fresh streams for each foreground attempt.
 
-Evidence is outside the repository at
-`/Users/yangxiaoming/Documents/MoRemoteAcceptance/notification-content-20261115-eoaqf6yx`:
+The private verification archive includes
 `remote-activity-cli-accepted-check.log`, `remote-clock-green.log`, `remote-activity-cloud-check.log`,
 `remote-activity-kit-check.log`, native xcresults and the source manifest.
 

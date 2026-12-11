@@ -28,4 +28,4 @@ No real user service was installed/restarted as publication acceptance.
 Informative previews and optional remote update/end need their corresponding
 App/service rollout. Widgets remain direct Paseo clients. Physical APNs display,
 background OS scheduling and general native action acceptance remain separate.
-Private evidence: moremote-release-20261115-8ed079_h under MoRemoteAcceptance.
+Release evidence is retained in the private verification archive.
