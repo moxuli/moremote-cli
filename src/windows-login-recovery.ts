@@ -5,7 +5,7 @@ export const windowsLoginRecoverySettings =
   '<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>' +
   `<RestartOnFailure><Interval>${restartInterval}</Interval><Count>${restartCount}</Count></RestartOnFailure>`;
 
-export function windowsLoginRecoveryMigration(legacyXml: string, windowlessXml?: string): string {
+export function windowsLoginRecoveryMigration(legacyXml: string, windowlessXml: string): string {
   const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'";
   return `
 $ErrorActionPreference = 'Stop'
@@ -49,7 +49,6 @@ function Set-Recovery($definition) {
 }
 $normalizeOriginal = Normalize-Task $original
 $matchesBaseline = (Normalize-Task $baseline.XmlText) -ceq $normalizeOriginal
-${windowlessXml ? `
 $target = $scheduler.NewTask(0)
 $target.XmlText = ${literal(windowlessXml)}
 if ($definition.RegistrationInfo.URI -ceq $task.Path) { $target.RegistrationInfo.URI = $task.Path }
@@ -61,17 +60,14 @@ Set-Recovery $baseline
 if (!$matchesBaseline -and (Normalize-Task $baseline.XmlText) -cne $normalizeOriginal) { return }
 $definition.Actions.Item(1).Path = $target.Actions.Item(1).Path
 $definition.Actions.Item(1).Arguments = $target.Actions.Item(1).Arguments
-` : 'if (!$matchesBaseline) { return }'}
 Set-Recovery $definition
 
 $current = $folder.GetTask('MoRemoteCLI')
 if (!$current.Enabled -or $current.Definition.XmlText -cne $original) { return }
 # UPDATE | DONT_ADD_PRINCIPAL_ACE | IGNORE_REGISTRATION_TRIGGERS
 $registered = $folder.RegisterTaskDefinition('MoRemoteCLI', $definition, 52, $principal.UserId, $null, 3, $null)
-${windowlessXml ? `
 if ((Normalize-Task $registered.Definition.XmlText) -ceq (Normalize-Task $target.XmlText)) {
   [Console]::WriteLine('MOREMOTE_TASK_WINDOWLESS')
 }
-` : ''}
 `;
 }

@@ -57,6 +57,12 @@ test('startup ownership persists independently of endpoint and pairing identity'
     assert.equal((await f.cli(['configure'])).code, 0);
     const saved = JSON.parse(await readFile(configPath, 'utf8'));
     saved.daemonServerId = 'srv_pinned';
+    saved.pairs = [{
+      pairId: '11111111-1111-4111-8111-111111111111', active: true,
+      daemonServerId: saved.daemonServerId,
+      rootKey: Buffer.alloc(32, 4).toString('base64url'),
+      hostToken: Buffer.alloc(32, 7).toString('base64url'),
+    }];
     await writeFile(configPath, JSON.stringify(saved));
     const external = await configure('external');
     assert.equal(external.code, 0, external.error);
@@ -66,6 +72,8 @@ test('startup ownership persists independently of endpoint and pairing identity'
     assert.equal(await policy(), 'external');
     assert.equal((await configure('companion')).code, 0);
     assert.equal(await policy(), 'companion');
+    assert.notEqual((await f.cli(['configure', '--target', '127.0.0.1:12345'])).code, 0);
+    await writeFile(configPath, JSON.stringify({ ...saved, pairs: [] }));
     assert.equal((await f.cli(['configure', '--target', '127.0.0.1:12345'])).code, 0);
     assert.equal(await policy(), 'external');
     await writeFile(configPath, JSON.stringify({ ...saved, paseoStartup: false }));

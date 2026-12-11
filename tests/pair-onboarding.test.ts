@@ -18,7 +18,7 @@ const localCredential=Buffer.alloc(32,7).toString('base64url');
 const phoneToken=Buffer.alloc(32,8).toString('base64url');
 const claimId='22222222-2222-4222-8222-222222222222';
 
-async function fixture(t:test.TestContext,origin=production){
+async function fixture(t:test.TestContext,origin=production,onCreate?:()=>Promise<void>){
  const home=await mkdtemp(join(tmpdir(),'moremote-onboarding-'));
  const state=join(home,'state'),paseoHome=join(home,'paseo');
  const official=new WebSocketServer({host:'127.0.0.1',port:0});
@@ -63,6 +63,7 @@ async function fixture(t:test.TestContext,origin=production){
    let result:unknown;
    if(request.method==='POST'&&request.url==='/v1/pairs'){
     assert.deepEqual(body,{pairId:pair.pairId,hostTokenHash:tokenHash(pair.hostToken),enrollmentTokenHash:tokenHash(pair.enrollmentToken!),expiresAt:pair.expiresAt});
+    await onCreate?.();
     result={ok:true,pairId:pair.pairId,status:'pending'};
    }else if(request.method==='GET'&&request.url==='/v1/pairs/'+pair.pairId){
     const proof=await sealEnvelope(Buffer.from(pair.rootKey,'base64url'),{version:1,pairId:pair.pairId,id:claimId,channel:'enrollment',issuedAt:Date.now(),expiresAt:pair.expiresAt!},{type:'phoneHello',claimId,phoneTokenHash:tokenHash(phoneToken)});
@@ -152,5 +153,20 @@ test('pair rejects invalid configured origin and pinned daemon mismatch before c
  assert.equal(f.hellos.length,1,'daemon pinning must inspect the authenticated synthetic daemon');assert.equal(result.out,'');
  assert.doesNotMatch(result.error,new RegExp(localCredential));assert.equal(result.error.includes(f.home),false);
  assert.equal(await readFile(join(f.state,'config.json'),'utf8'),before);assert.equal(f.cloudRequests.length,0);
+ await f.verifyOfficial();
+});
+
+test('startup policy cannot race an expert pairing waiting for activation', {timeout:30000}, async t => {
+ let competing: number | null = null;
+ const f = await fixture(t, production, async () => {
+  competing = (await f.cli(['configure','--paseo-startup','external'])).code;
+ });
+ const paired = await f.cli(['pair','--json']);
+ assert.equal(paired.code,0,paired.error);
+ assert.equal(competing,1);
+ assert.equal((await f.cli(['configure','--paseo-startup','external'])).code,0);
+ const saved = await loadConfig(f.state);
+ assert.equal(saved.paseoStartup,'external');
+ assert.equal(saved.pairs[0].active,true);
  await f.verifyOfficial();
 });

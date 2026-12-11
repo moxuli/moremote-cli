@@ -76,7 +76,7 @@ async function assertPipeAbsent(endpoint:string) {
  socket.once('error',error=>{if(hasCode(error,'ENOENT')||hasCode(error,'ECONNREFUSED'))resolve();else reject(error);});
  return promise;
 }
-export async function ownRuntime(dir:string,status:()=>unknown,stop:()=>void) {
+async function claimRuntime(dir:string) {
  assertStateRoot(dir);
  let previous=inspectRuntime(dir);
  const endpoint=controlEndpoint(dir);
@@ -94,8 +94,24 @@ export async function ownRuntime(dir:string,status:()=>unknown,stop:()=>void) {
  if(previous.record&&!removeRuntimeFile(join(dir,'runtime.json'),previous.record.identity,previous.record.value,true))throw Error('RUNTIME_RESOURCE_COLLISION');
  if(previous.lock&&!removeRuntimeFile(join(dir,'runtime.lock'),previous.lock.identity,previous.lock.value))throw Error('RUNTIME_RESOURCE_COLLISION');
  const owner:RuntimeOwner={owner:RUNTIME_OWNER,version:1,instanceId:randomUUID(),pid:process.pid,startedAt:Date.now(),token:randomBytes(32).toString('base64url')};
- const lockPath=join(dir,'runtime.lock'),recordPath=join(dir,'runtime.json');
- let lock=createPrivateFile(lockPath,JSON.stringify(owner)+'\n');
+ const lockPath=join(dir,'runtime.lock');
+ const lock=createPrivateFile(lockPath,JSON.stringify(owner)+'\n');
+ return {owner,lockPath,lock,endpoint};
+}
+
+// Offline writers share the existing runtime claim, without opening a socket.
+// Load configuration only after the claim so a completed pairing is visible.
+export async function withOfflineOwner<T>(dir:string, work:()=>Promise<T>):Promise<T> {
+ const {owner,lockPath,lock}=await claimRuntime(dir);
+ try{return await work()}
+ finally{if(!removeRuntimeFile(lockPath,lock,owner))throw Error('RUNTIME_RESOURCE_COLLISION')}
+}
+
+export async function ownRuntime(dir:string,status:()=>unknown,stop:()=>void) {
+ const claim=await claimRuntime(dir);
+ const {owner,lockPath,endpoint}=claim;
+ const recordPath=join(dir,'runtime.json');
+ let lock=claim.lock;
  const staging=process.platform==='win32'?endpoint:join(dir,'s.'+owner.instanceId.slice(0,8));
  let socketIdentity:ResourceIdentity|null=null,recordIdentity:ResourceIdentity|null=null,transportIdentity:ResourceIdentity|undefined;
  const server=createServer({allowHalfOpen:true},socket=>{

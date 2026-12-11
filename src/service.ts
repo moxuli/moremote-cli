@@ -173,12 +173,7 @@ export async function migrateWindowsLoginRecovery(def:ServiceDefinition):Promise
   const retainedEntry=entry&&win32.isAbsolute(entry)&&
    ['moremote-cli.js','moremote-service.js'].includes(win32.basename(entry).toLowerCase())&&
    args===[entry,'run','--data-dir',dirname(def.path)].map(windowsArg).join(' ');
-  if(!directNode||!retainedEntry){
-   if(file.content!==legacy)return;
-   const script=windowsLoginRecoveryMigration(legacy);
-   await command('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],true,8000);
-   return;
-  }
+  if(!directNode||!retainedEntry)return;
 
   // The retained entry and its arguments stay identical across the action update.
   const data=dirname(def.path);
@@ -208,7 +203,14 @@ async function writeDefinition(def:ServiceDefinition,expectedContent?:string){
  const original=await ownedFile(def);
  if(expectedContent!==undefined&&original?.content!==expectedContent)throw Error('SERVICE_FILE_CHANGED');
  await mkdir(dirname(def.path),{recursive:true,mode:0o700});
- const temp=def.path+'.'+randomUUID()+'.tmp';
+ // A crashed migration must not leave an unknown XML file in the state
+ // root. Retained versions only inspect the ownership of the managed subtree.
+ let staging = dirname(def.path);
+ if(def.platform==='win32'){
+  staging=join(staging,'managed');
+  await privateManagedDirectory(staging);
+ }
+ const temp=join(staging,'moremote-service-'+randomUUID()+'.tmp');
  const handle=await open(temp,constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY|constants.O_NOFOLLOW,0o600);
  try{
   // Retained public runtimes read this ownership file without stripping a BOM.

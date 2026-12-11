@@ -175,7 +175,8 @@ Status exposes the effective policy without revealing the address.
 
 On reconnect the client rereads the published local endpoint and credential,
 checks the pinned identity before subscribing and preserves journaled
-operations. No outage authorizes stopping or modifying Paseo, deleting its
+operations. Identity verification ends startup even if the subscription
+response is lost. A disconnected subscription attempt releases its wait. No outage authorizes stopping or modifying Paseo, deleting its
 process record, changing pairings or replaying a previous operation.
 
 ## Official compatibility and observation
@@ -197,7 +198,7 @@ nonempty snapshot or retry exact bytes after an uncertain result. Normal
 directory and usage reads use Paseo. See the
 [delivery decision](../decisions/0002-event-driven-delivery.md).
 
-Attention plaintext is exactly {agentId,requestId?,requestBinding?,kind,timestamp}. No form or prompt is in the push route. For question/approval actions the app must find the exact matching authenticated raw request and binding in state or open the original form; it cannot paste the same reply into unsupported/multiple questions. Own notification policy uses genuine short viewing leases, never official shouldNotify. Stable semantic attention identity is independent of reconnect-generated authority tokens: reconnect may retire an old action binding without replaying historical attention as a new push. Source change/resolution/current no-longer-requires-attention facts persist exact event invalidation and POST its resolve endpoint, stopping future relay retries without changing official read state. An already in-flight/displayed push cannot be retracted.
+Attention plaintext is exactly {agentId,requestId?,requestBinding?,kind,timestamp}. No form or prompt is in the push route. For question/approval actions the app must find the exact matching authenticated raw request and binding in state or open the original form; it cannot paste the same reply into unsupported/multiple questions. Own notification policy uses genuine short viewing leases, never official shouldNotify. Stable semantic attention identity is independent of reconnect-generated authority tokens: a connection change retires the old binding. A request still pending in the new generation receives a fresh binding and notice. No prior action or resolved request is replayed. Source change/resolution/current no-longer-requires-attention facts persist exact event invalidation and POST its resolve endpoint, stopping future relay retries without changing official read state. An already in-flight/displayed push cannot be retracted.
 
 ## Exact request authority
 
@@ -241,8 +242,8 @@ Node executable, entry and data directory. The CLI confirms the native action
 before publishing the new ownership record. A retry can complete that record
 after an interrupted update. The migration cannot create or enable a task or
 start it by re-registration. Package install and App host pairing
-never create a task. Local Paseo process supervision runs independently of relay
-control polls or backoff. Authentication and relay control still precede
+never create a task. The local startup phase proceeds independently of cloud
+requests and backoff. Authentication and relay control still precede
 companion actions. Explicit targets remain outside local supervision.
 
 Owned filenames alone are insufficient: reject symlinks, hardlinks, wrong resource types, foreign owner/modes, unmarked control records and foreign SQLite application identity before mutation. A stale socket is removable only through matching owned runtime provenance and inode identity. Service-path symlinks are rejected before no-follow/exclusive replacement. Manager inspection still runs when the registration file is absent; unavailable/ambiguous manager state is unknown, never a successful stopped/absent claim.

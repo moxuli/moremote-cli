@@ -392,3 +392,39 @@ for(const ownedSubscriptions of [false,true])test(`real SDK wire (${ownedSubscri
  };
  try{await Promise.race([scenario(),fixtureFailure.promise]);}catch(error){t.diagnostic(String(error));throw error;}finally{await cleanup();}
 });
+
+for (const drop of [false,true]) test('verified identity ends startup before subscription '+(drop?'loss':'acknowledgement'), {timeout:10000}, async t => {
+ const server = new WebSocketServer({host:'127.0.0.1',port:0});
+ await once(server,'listening');
+ const address = server.address();
+ assert.ok(address && typeof address !== 'string');
+ const client = new OfficialClient({
+  version:1,clientId:'moremote-cli-handoff',paseoHome:'unused',cloudEnabled:false,
+  target:'tcp://127.0.0.1:'+address.port+'?password=synthetic',daemonServerId:'srv_fixture',
+  pairs:[],allowLoopbackHttp:false,
+ });
+ t.after(async () => {
+  for (const socket of server.clients) socket.terminate();
+  server.close();
+  await client.sdk.close().catch(()=>{});
+ });
+ let verified = false, verifiedBeforeSubscription = false;
+ server.on('connection', socket => socket.on('message', raw => {
+  const frame = JSON.parse(raw.toString());
+  if (frame.type === 'hello') socket.send(JSON.stringify(wrapSessionMessage({
+   type:'status',payload:{status:'server_info',serverId:'srv_fixture',hostname:'fixture',
+    features:{explicitEventSubscriptions:true,ownedSubscriptions:true}},
+  })));
+  if (frame.message?.type === 'session.events.set_subscription.request') {
+   verifiedBeforeSubscription = verified;
+   if(drop){socket.terminate();return}
+   socket.send(JSON.stringify(wrapSessionMessage({
+    type:'session.events.set_subscription.response',payload:{requestId:frame.message.requestId,subscriptionId:'test'},
+   })));
+  }
+ }));
+ const connection = bounded(client.connect(() => { verified = true; }), 3000, 'SUBSCRIPTION_HUNG');
+ if(drop) await assert.rejects(connection, error => error instanceof Error && error.message !== 'SUBSCRIPTION_HUNG');
+ else await connection;
+ assert.ok(verifiedBeforeSubscription);
+});

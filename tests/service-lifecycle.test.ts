@@ -260,7 +260,7 @@ test('Windows login task can run on battery and retries abnormal exits',()=>{
  assert.match(def.content,/<RestartOnFailure><Interval>PT1M<\/Interval><Count>3<\/Count><\/RestartOnFailure>/);
 });
 
-test('automatic Windows repair only submits an exact legacy ownership definition', executableFixtures, async()=>{
+test('Windows repair skips customized actions even if the local record matches', executableFixtures, async()=>{
  const f=await fixture();
  try{
   const def=await f.select('win32',true);
@@ -270,13 +270,12 @@ test('automatic Windows repair only submits an exact legacy ownership definition
   await writeDefinition({...def,content:legacy.replace('<ExecutionTimeLimit>PT0S','<ExecutionTimeLimit>PT1H')});
   await migrateWindowsLoginRecovery(def);
   assert.deepEqual(await f.commands(),[]);
-  await writeDefinition({...def,content:legacy});
-  await migrateWindowsLoginRecovery(def);
-  const [call]=await f.commands();
-  assert.equal(call.program,'powershell.exe');
-  assert.deepEqual(call.args.slice(0,3),['-NoProfile','-NonInteractive','-EncodedCommand']);
-  assert.match(Buffer.from(call.args[3],'base64').toString('utf16le'),/RegisterTaskDefinition\('MoRemoteCLI', \$definition, 52,/);
-  assert.equal(await readFile(def.path,'utf16le'),legacy);
+  for (const content of [legacy, legacy.replace(/<Command>.*?<\/Command>/, '<Command>C:\\custom.exe</Command>')]) {
+   await writeDefinition({...def,content});
+   await migrateWindowsLoginRecovery(def);
+   assert.equal((await f.commands()).length,0);
+   assert.equal(await readFile(def.path,'utf16le'),content);
+  }
  }finally{await f.close()}
 });
 
