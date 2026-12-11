@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { rm } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import QRCode from 'qrcode';
-import { parsePaseoStartup,paseoStartup,dataDirectory,loadConfig,saveConfig,validateOrigin,privateDirectory,assertOwnedDirectory,pruneRetiredPairs } from './config.js';
+import { assertSeparateHome,parsePaseoStartup,paseoStartup,dataDirectory,loadConfig,saveConfig,validateOrigin,privateDirectory,assertOwnedDirectory,pruneRetiredPairs } from './config.js';
 import { OfficialClient } from './official-client.js';
 import { CloudClient } from './cloud-client.js';
 import { makeOffer,tokenHash,activatePending } from './pairing.js';
@@ -52,6 +52,8 @@ async function main(){
  if(action!=='check'&&!supportedNode)throw Error('NODE_24_13_REQUIRED');
  if(args['paseo-startup']!==undefined&&action!=='configure')throw Error('INVALID_ARGUMENTS');
  const dir=resolve(args['data-dir']||dataDirectory());const config=await loadConfig(dir);const definition=currentDefinition(fileURLToPath(new URL('../bin/moremote-cli.js',import.meta.url)),dir);
+ assertSeparateHome(dir,config.paseoHome);
+ if(action==='configure'&&args['paseo-home'])assertSeparateHome(dir,args['paseo-home']);
  const selected=readUpdateState(dir);
  if(action==='check'){const checks:{name:string;ok:boolean;code?:string}[]=[{name:'node24.13+',ok:supportedNode},{name:'configuration',ok:!!config.target||!!config.paseoHome},{name:'cloud-opt-in',ok:!config.cloudEnabled||!!config.apiOrigin}];if(args.connect){let official:OfficialClient|undefined;try{official=new OfficialClient(config);await official.connect();checks.push({name:'official-read-only-connection',ok:true});checks.push({name:'explicit-event-subscriptions',ok:official.info()?.features?.explicitEventSubscriptions===true})}catch{checks.push({name:'official-read-only-connection',ok:false,code:'OFFICIAL_CONNECTION_FAILED'})}finally{await official?.close()}}console.log(JSON.stringify({ok:checks.every(c=>c.ok),checks},null,2));if(checks.some(c=>!c.ok))process.exitCode=1;return}
  if(action==='status'){const installed=selected?false:await packageManaged();console.log(JSON.stringify({version:VERSION,configured:!!config.target,paseoStartup:paseoStartup(config),cloudEnabled:config.cloudEnabled,apiOrigin:config.apiOrigin||null,pairings:config.pairs.map(p=>({pairId:p.pairId,apiOrigin:p.apiOrigin||config.apiOrigin||null,active:p.active,revokedAt:p.revokedAt||null,expiresAt:p.expiresAt||null})),runtime:await requestControl(dir,'status'),service:await serviceStatus(definition),updates:selected??{enabled:installed,reason:installed?'MANAGED_BOOTSTRAP_REQUIRED':'SOURCE_CHECKOUT_MANUAL'}},null,2));return}

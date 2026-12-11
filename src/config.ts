@@ -48,5 +48,15 @@ export async function loadConfig(dir:string):Promise<Config>{
  for(const pair of c.pairs)if(pair.automaticRequestId!==undefined&&!UUID.test(pair.automaticRequestId))throw Error('INVALID_AUTOMATIC_REQUEST');
  const identities=new Set<string>();for(const p of c.pairs){if(!UUID.test(p.pairId)||identities.has(p.pairId)||typeof p.active!=='boolean'||p.expiresAt!==undefined&&(!Number.isSafeInteger(p.expiresAt)||p.expiresAt<0)||p.revokedAt!==undefined&&(!Number.isSafeInteger(p.revokedAt)||p.revokedAt<0)||p.relayRetiredAt!==undefined&&(!Number.isSafeInteger(p.relayRetiredAt)||p.relayRetiredAt<0))throw Error('INVALID_PAIR');identities.add(p.pairId);decode(p.rootKey,32);decode(p.hostToken,32);if(p.apiOrigin)p.apiOrigin=validateOrigin(p.apiOrigin,c.allowLoopbackHttp)}return c;
 }
-export async function saveConfig(dir:string,config:Config){const a=resolve(dir),b=resolve(config.paseoHome);const left=process.platform==='win32'?a.toLowerCase():a,right=process.platform==='win32'?b.toLowerCase():b;if(left===right||left.startsWith(right+sep)||right.startsWith(left+sep))throw Error('OFFICIAL_DATA_OVERLAP');await privateDirectory(dir);await atomicJson(join(dir,'config.json'),config)}
+export function assertSeparateHome(dir: string, paseoHome: string) {
+  const normalize = (path: string) => process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path);
+  const state = normalize(dir), home = normalize(paseoHome);
+  const contains = (parent: string, child: string) => child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
+  if (state === home || contains(state, home) || contains(home, state)) throw Error('OFFICIAL_DATA_OVERLAP');
+}
+export async function saveConfig(dir:string,config:Config){
+  assertSeparateHome(dir, config.paseoHome);
+  await privateDirectory(dir);
+  await atomicJson(join(dir,'config.json'),config);
+}
 export function pruneRetiredPairs(config:Config,now=Date.now(),journal?:OperationJournal){const before=config.pairs.length;config.pairs=config.pairs.filter(p=>{if(config.enrollmentRequests?.some(record=>record.pairId===p.pairId))return true;const retiredAt=p.revokedAt===undefined?p.relayRetiredAt:Math.max(p.revokedAt,p.relayRetiredAt??0);return retiredAt===undefined?!(p.active===false&&p.expiresAt!==undefined&&now>=p.expiresAt+LIMITS.retentionMs):!journal||now<journal.retirementDeadline(p.pairId,retiredAt)});return before!==config.pairs.length}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,readFile,mkdir,writeFile} from 'node:fs/promises';
+import {mkdtemp,rm,lstat,readFile,mkdir,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawn} from 'node:child_process';
@@ -78,6 +78,23 @@ test('startup ownership persists independently of endpoint and pairing identity'
     assert.equal(await policy(), 'external');
     await writeFile(configPath, JSON.stringify({ ...saved, paseoStartup: false }));
     assert.notEqual((await f.cli(['check'])).code, 0);
+    await f.verify();
+  } finally {
+    await rm(home, {recursive:true, force:true});
+  }
+});
+
+test('refused configuration never creates a companion directory inside Paseo', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'mr-overlap-'));
+  try {
+    const f = await fixture(home);
+    const official = join(home, 'official');
+    const state = join(official, 'child');
+    await mkdir(official);
+    const result = await f.cli(['configure', '--data-dir', state, '--paseo-home', official]);
+    assert.notEqual(result.code, 0);
+    assert.match(result.error, /OFFICIAL_DATA_OVERLAP/);
+    await assert.rejects(lstat(state), {code:'ENOENT'});
     await f.verify();
   } finally {
     await rm(home, {recursive:true, force:true});
