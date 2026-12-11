@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,lstat,readFile,mkdir,writeFile} from 'node:fs/promises';
+import {mkdtemp,rm,lstat,symlink,readFile,mkdir,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawn} from 'node:child_process';
@@ -68,6 +68,10 @@ test('startup ownership persists independently of endpoint and pairing identity'
     assert.equal(external.code, 0, external.error);
     assert.deepEqual(JSON.parse(await readFile(configPath, 'utf8')), { ...saved, paseoStartup: 'external' });
     assert.equal(await policy(), 'external');
+    const original = await lstat(configPath);
+    const uninstalled = await f.cli(['uninstall', '--yes']);
+    assert.equal(uninstalled.code, 0, uninstalled.error);
+    assert.equal((await lstat(configPath)).ino, original.ino, 'an uninstall must not rewrite paired configuration');
     assert.notEqual((await configure('typo')).code, 0);
     assert.equal(await policy(), 'external');
     assert.equal((await configure('companion')).code, 0);
@@ -94,6 +98,14 @@ test('refused configuration never creates a companion directory inside Paseo', a
     const result = await f.cli(['configure', '--data-dir', state, '--paseo-home', official]);
     assert.notEqual(result.code, 0);
     assert.match(result.error, /OFFICIAL_DATA_OVERLAP/);
+    await assert.rejects(lstat(state), {code:'ENOENT'});
+    const alias = join(home, 'alias');
+    await symlink(official, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    const viaAlias = await f.cli(['configure', '--data-dir', join(alias, 'child'), '--paseo-home', official]);
+    assert.match(viaAlias.error, /OFFICIAL_DATA_OVERLAP/);
+    await assert.rejects(lstat(state), {code:'ENOENT'});
+    const reversed = await f.cli(['configure', '--data-dir', state, '--paseo-home', join(alias, 'child','future')]);
+    assert.match(reversed.error, /OFFICIAL_DATA_OVERLAP/);
     await assert.rejects(lstat(state), {code:'ENOENT'});
     await f.verify();
   } finally {

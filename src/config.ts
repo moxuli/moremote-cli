@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
-import { join,resolve,sep } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { dirname,basename,join,resolve,sep } from 'node:path';
 import { mkdir, readdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { decode } from './crypto.js';
@@ -48,12 +49,31 @@ export async function loadConfig(dir:string):Promise<Config>{
  for(const pair of c.pairs)if(pair.automaticRequestId!==undefined&&!UUID.test(pair.automaticRequestId))throw Error('INVALID_AUTOMATIC_REQUEST');
  const identities=new Set<string>();for(const p of c.pairs){if(!UUID.test(p.pairId)||identities.has(p.pairId)||typeof p.active!=='boolean'||p.expiresAt!==undefined&&(!Number.isSafeInteger(p.expiresAt)||p.expiresAt<0)||p.revokedAt!==undefined&&(!Number.isSafeInteger(p.revokedAt)||p.revokedAt<0)||p.relayRetiredAt!==undefined&&(!Number.isSafeInteger(p.relayRetiredAt)||p.relayRetiredAt<0))throw Error('INVALID_PAIR');identities.add(p.pairId);decode(p.rootKey,32);decode(p.hostToken,32);if(p.apiOrigin)p.apiOrigin=validateOrigin(p.apiOrigin,c.allowLoopbackHttp)}return c;
 }
-export function assertSeparateHome(dir: string, paseoHome: string) {
+// A configured directory may not exist yet. Resolve its existing ancestors
+// before checking the proposed location through a symlink or junction.
+function physicalPath(path: string): string {
+  const suffix: string[] = [];
+  for (let current = resolve(path); ; current = dirname(current)) {
+    try {
+      return join(realpathSync.native(current), ...suffix);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || dirname(current) === current) throw error;
+      suffix.unshift(basename(current));
+    }
+  }
+}
+
+function rejectOverlap(dir: string, paseoHome: string) {
   const normalize = (path: string) => process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path);
   const state = normalize(dir), home = normalize(paseoHome);
   const contains = (parent: string, child: string) => child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
   if (state === home || contains(state, home) || contains(home, state)) throw Error('OFFICIAL_DATA_OVERLAP');
 }
+export function assertSeparateHome(dir: string, paseoHome: string) {
+  rejectOverlap(dir, paseoHome);
+  rejectOverlap(physicalPath(dir), physicalPath(paseoHome));
+}
+
 export async function saveConfig(dir:string,config:Config){
   assertSeparateHome(dir, config.paseoHome);
   await privateDirectory(dir);

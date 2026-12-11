@@ -88,11 +88,38 @@ async function main(){
  if(action==='unpair'){const pair=config.pairs.find(p=>p.pairId===args['pair-id']);const origin=pair?.apiOrigin||config.apiOrigin;if(!pair||!origin)throw Error('EXACT_PAIR_REQUIRED');const journal=new OperationJournal(join(dir,'journal.sqlite'));try{journal.revokePair(pair.pairId)}finally{journal.close()}pair.active=false;pair.revokedAt??=Date.now();await saveConfig(dir,config);await new CloudClient(origin,pair.pairId,pair.hostToken,config.allowLoopbackHttp).revoke();console.log('Exact phone pairing disabled locally and relay-revoked; other pairings and official data unchanged. Protected keys retained for final control receipts.');return}
   });
  }
- if(action==='cloud-disable'){await stopOwned(dir,definition);Object.assign(config,await loadConfig(dir));config.cloudEnabled=false;await saveConfig(dir,config);const journal=new OperationJournal(join(dir,'journal.sqlite'));const failures:string[]=[];try{for(const pair of config.pairs){journal.revokePair(pair.pairId);pair.active=false;pair.revokedAt??=Date.now()}await saveConfig(dir,config);for(const pair of config.pairs){try{const origin=pair.apiOrigin||config.apiOrigin;if(!origin)throw Error('MISSING_ORIGIN');await new CloudClient(origin,pair.pairId,pair.hostToken,config.allowLoopbackHttp).revoke()}catch{failures.push(pair.pairId)}}}finally{journal.close()}console.log(JSON.stringify({cloudEnabled:false,endpointExecution:'disabled-locally',relayRevocationPending:failures,officialData:'unchanged'}));if(failures.length)process.exitCode=1;return}
+ if(action==='cloud-disable'){
+  await stopOwned(dir,definition);
+  await privateDirectory(dir);
+  return withOfflineOwner(dir,async()=>{
+   const latest=await loadConfig(dir);
+   latest.cloudEnabled=false;
+   await saveConfig(dir,latest);
+   const journal=new OperationJournal(join(dir,'journal.sqlite'));
+   const failures:string[]=[];
+   try {
+    for(const pair of latest.pairs){
+     journal.revokePair(pair.pairId);
+     pair.active=false;
+     pair.revokedAt??=Date.now();
+    }
+    await saveConfig(dir,latest);
+    for(const pair of latest.pairs){
+     try {
+      const origin=pair.apiOrigin||latest.apiOrigin;
+      if(!origin)throw Error('MISSING_ORIGIN');
+      await new CloudClient(origin,pair.pairId,pair.hostToken,latest.allowLoopbackHttp).revoke();
+     } catch {failures.push(pair.pairId)}
+    }
+   } finally {journal.close()}
+   console.log(JSON.stringify({cloudEnabled:false,endpointExecution:'disabled-locally',relayRevocationPending:failures,officialData:'unchanged'}));
+   if(failures.length)process.exitCode=1;
+  });
+ }
  if(action==='service-install'){if(!args.yes)throw Error('EXPLICIT_YES_REQUIRED');await stopped(dir);await privateDirectory(dir);await withOfflineOwner(dir,async()=>saveConfig(dir,await loadConfig(dir)));const {lingerEnabled}=await installService(currentDefinition(await serviceEntry(dir),dir));console.log('MoRemote CLI per-user managed login registration installed; automatic updates enabled unless opted out. Official service unchanged.');if(lingerEnabled===false)console.error('LINGER_NOT_ENABLED: run sudo loginctl enable-linger $USER for headless reboot autostart.');return}
  if(action==='auto-update'){if(!!args.enable===!!args.disable)throw Error('SELECT_ENABLE_OR_DISABLE');console.log(JSON.stringify(await setAutoUpdate(dir,!!args.enable)));return}
  if(action==='update'){if(!args.yes||!args.version)throw Error('EXACT_VERSION_AND_YES_REQUIRED');const state=await queueUpdate(dir,args.version);console.log(JSON.stringify({installedVersion:args.version,activeVersion:state.active,activation:state.pending?'queued-for-supervisor-safe-boundary':'already-active',next:state.pending?'A running managed supervisor activates automatically; otherwise start run or service-install --yes.':null}));return}
- if(action==='uninstall'){if(!args.yes)throw Error('EXPLICIT_YES_REQUIRED');try{await assertOwnedDirectory(dir)}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}await removeService(definition);await stopManagedRuntime(dir);if(!args.purge)await saveConfig(dir,config);await rm(join(dir,'managed'),{recursive:true,force:true});if(args.purge)await rm(dir,{recursive:true,force:true});console.log(args.purge?'MoRemote CLI-owned registration, managed install and local keys/journal removed. Official data unchanged.':'MoRemote CLI registration and managed install removed; local pairing keys/journal retained. Source checkout/global package removal remains with its package manager.');return}
+ if(action==='uninstall'){if(!args.yes)throw Error('EXPLICIT_YES_REQUIRED');try{await assertOwnedDirectory(dir)}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}await removeService(definition);await stopManagedRuntime(dir);await rm(join(dir,'managed'),{recursive:true,force:true});if(args.purge)await rm(dir,{recursive:true,force:true});console.log(args.purge?'MoRemote CLI-owned registration, managed install and local keys/journal removed. Official data unchanged.':'MoRemote CLI registration and managed install removed; local pairing keys/journal retained. Source checkout/global package removal remains with its package manager.');return}
  throw Error('UNKNOWN_COMMAND');
 }
 if(process.argv.includes('--version')&&!action){console.log(VERSION)}else main().catch(error=>{const code=error instanceof Error&&/^[A-Z0-9_]+$/.test(error.message)?error.message:'CLI_COMMAND_FAILED';console.error(code);process.exitCode=1});
