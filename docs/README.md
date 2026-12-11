@@ -4,6 +4,7 @@
 public npm `@moxuli/moremote`, over unmodified Paseo. See [STATE](STATE.md)
 for the public release and the separate host, device and cloud acceptance records.
 
+- [0.1.16 release notes](releases/v0.1.16.md)
 - [Current state and external gates](STATE.md)
 - [Architecture](specs/01-architecture.md)
 - [Encrypted delivery contract v1](specs/02-encrypted-delivery.md)

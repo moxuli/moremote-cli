@@ -4,6 +4,15 @@ The [event-driven delivery decision](decisions/0002-event-driven-delivery.md)
 records why idle queue reads were removed, why notification actions open the
 conversation, and why terminal activities can use an already verified title.
 
+## Public 0.1.16 — 2026-12-11 UTC
+
+[Release and verification](releases/v0.1.16.md) covers launch ownership,
+Windows sign-in, the tested artifact and installation evidence. The
+[startup plan](plans/2026-12-12-paseo-startup.md) records the regression.
+Two independent Codex review stages passed. The cross-provider attempt
+timed out. npm initially returned 404 during propagation, then verified
+against the original publication without another upload.
+
 ## Public 0.1.15 — 2026-11-27
 
 Source `fd87d1c81b9146708a751bb0389f0cc38f25a33a` is public as
@@ -96,10 +105,3 @@ activation still depends on the existing service configuration.
 
 See [archived state](journal/2026-12.md) for releases through 0.1.9 and
 older verification records.
-
-## 0.1.16 candidate
-
-The [startup plan](plans/2026-12-12-paseo-startup.md) covers local launch
-ownership. It ships alongside the Windows login launcher. The old runtime
-attempted a second launch during the simulated upgrade. The new runtime
-reconnected without taking over. Public acceptance is tracked separately.

@@ -31,6 +31,8 @@ protocol changes or supervisor signals.
 - [x] Update `README.md`, `docs/configuration.md`, both lifecycle specs,
   `CHANGELOG.md`, `package.json` and the two root version entries in
   `package-lock.json`. Include the pending Windows windowless login change.
-- [ ] Run `npm run check`, `node scripts/release.mjs validate`, and
+- [x] Run `npm run check`, `node scripts/release.mjs validate`, and
   `npm run smoke:upgrade`. Review the full candidate and follow the
   [release procedure](../releasing.md) for v0.1.16.
+
+See [release evidence](../releases/v0.1.16.md) for the verified source and archive.
