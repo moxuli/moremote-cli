@@ -20,7 +20,7 @@ import {inspectResource} from './resources.js';
 import {LiveActivityPublisher,liveObservation,type LiveInterest} from './live-activity.js';
 import {publishEvents} from './event-publication.js';
 import {encryptNotificationPreview} from './notification-preview.js';
-import {PaseoWatchdog} from './paseo-watchdog.js';
+import {PaseoStartup} from './paseo-startup.js';
 import {currentDefinition,migrateWindowsLoginRecovery} from './service.js';
 import {recoverCatalogRetirements} from './retired-pair-recovery.js';
 function stableId(value:unknown){const h=createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32);return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20)}
@@ -59,10 +59,10 @@ export async function runRuntime(dir:string,version?:string){
  const controller=new AbortController();const stop=()=>{stopped=true;controller.abort();void official?.sdk.close().catch(()=>{})};
  const drainWake=new AbortController();const parentMessage=(message:unknown)=>{if(message&&typeof message==='object'&&'kind' in message&&message.kind==='moremote-drain'){draining=true;drainWake.abort()}};
  const parentGone=()=>{draining=true;drainWake.abort()};
- let detach:(()=>void)|undefined,closeJournal:(()=>void)|undefined,watchdogTask:Promise<void>|undefined;
- const watchdog=new PaseoWatchdog();
+ let detach:(()=>void)|undefined,closeJournal:(()=>void)|undefined,startupTask:Promise<void>|undefined;
+ const startup=new PaseoStartup();
  let displayRevision=0,recoveryRevision=0,localRetryWake:AbortController|undefined,eventWake:AbortController|undefined;
- const release=await ownRuntime(dir,()=>({stage,lastError,activePairs,version:version??null,paseoWatchdog:watchdog.status()}),stop);
+ const release=await ownRuntime(dir,()=>({stage,lastError,activePairs,version:version??null,paseoStartup:startup.status()}),stop);
  const enrollment=new LocalEnrollment(dir);
  try{
  if(!inspectResource(join(dir,'config.json'),'file',true))await saveConfig(dir,await loadConfig(dir));
@@ -78,7 +78,7 @@ export async function runRuntime(dir:string,version?:string){
  // This lane only starts the local daemon. Relay control and mutation admission
  // stay in the existing ordered cycle, even if the relay is offline or paused.
  const runtimeSignal=AbortSignal.any([controller.signal,drainWake.signal]);
- watchdogTask=watchdog.monitor(()=>loadConfig(dir),runtimeSignal,()=>{recoveryRevision++;localRetryWake?.abort()});
+ startupTask=startup.run(()=>loadConfig(dir),runtimeSignal,()=>{recoveryRevision++;localRetryWake?.abort()});
  if(process.platform==='win32'){
   const definition=currentDefinition(fileURLToPath(new URL('../bin/moremote-cli.js',import.meta.url)),dir);
   void migrateWindowsLoginRecovery(definition).catch(()=>{});
@@ -124,7 +124,7 @@ export async function runRuntime(dir:string,version?:string){
  for(const id of displays.keys())if(!clouds.has(id))displays.delete(id);
  for(const id of pairRetries.keys())if(!clouds.has(id))pairRetries.delete(id);
  if(stopped)break;
- if(!official||!official.sdk.isConnected){openingOfficial=true;detach?.();await official?.close().catch(()=>{});stage='connecting';const client=new OfficialClient(config,journal,()=>{displayRevision++;eventWake?.abort()});try{await client.connect();official=client}catch(error){await client.close().catch(()=>{});throw error}openingOfficial=false;watchdog.onConnected();const serverId=official.info()!.serverId;if(!config.daemonServerId){config.daemonServerId=serverId;await saveConfig(dir,config)}detach=official.onAttention(event=>{if(attentionQueue.length<500){attentionQueue.push(event);eventWake?.abort()}else lastError='ATTENTION_QUEUE_LIMIT'});measuredAt=0;}
+ if(!official||!official.sdk.isConnected){openingOfficial=true;detach?.();await official?.close().catch(()=>{});stage='connecting';const client=new OfficialClient(config,journal,()=>{displayRevision++;eventWake?.abort()});try{await client.connect();official=client}catch(error){await client.close().catch(()=>{});throw error}openingOfficial=false;startup.onConnected();const serverId=official.info()!.serverId;if(!config.daemonServerId){config.daemonServerId=serverId;await saveConfig(dir,config)}detach=official.onAttention(event=>{if(attentionQueue.length<500){attentionQueue.push(event);eventWake?.abort()}else lastError='ATTENTION_QUEUE_LIMIT'});measuredAt=0;}
  if(!checkedCatalogRetirements&&config.cloudEnabled){
   const restored=await recoverCatalogRetirements(config,journal,official.info()!.serverId,(origin,pair)=>
    new CloudClient(origin,pair.pairId,pair.hostToken,false,fetch,runtimeSignal).pair());
@@ -235,5 +235,5 @@ export async function runRuntime(dir:string,version?:string){
  eventWake=new AbortController();
  const wake=AbortSignal.any([runtimeSignal,eventWake.signal,...(localRetryWake?[localRetryWake.signal]:[])]);
  try{await sleep(backoff,undefined,{signal:wake})}catch{}finally{localRetryWake=undefined;eventWake=undefined}
- }}finally{controller.abort();await watchdogTask;process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop);process.removeListener('message',parentMessage);process.removeListener('disconnect',parentGone);try{detach?.();await official?.close().catch(()=>{})}finally{try{enrollment.close()}finally{try{closeJournal?.()}finally{await release()}}}}
+ }}finally{controller.abort();await startupTask;process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop);process.removeListener('message',parentMessage);process.removeListener('disconnect',parentGone);try{detach?.();await official?.close().catch(()=>{})}finally{try{enrollment.close()}finally{try{closeJournal?.()}finally{await release()}}}}
 }

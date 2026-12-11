@@ -3,7 +3,7 @@ import { accessSync, constants, lstatSync, readFileSync, realpathSync } from 'no
 import { homedir, uptime } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { Config } from './config.js';
+import { paseoStartup, type Config } from './config.js';
 
 export interface PaseoLauncher {
   command: string;
@@ -13,12 +13,6 @@ export interface PaseoLauncher {
 export interface PaseoStartResult {
   ok: boolean;
   code: string | null;
-}
-
-export interface PaseoWatchdogStatus {
-  state: 'idle' | 'recovering' | 'backoff' | 'unavailable';
-  recoveries: number;
-  lastCode: string | null;
 }
 
 const KNOWN_FILES = ['config.json', 'daemon-keypair.json', 'server-id', 'paseo.pid'] as const;
@@ -60,7 +54,7 @@ function ownedDirectory(path: string): boolean {
 }
 
 export function canManageLocalPaseo(config: Config): boolean {
-  if (config.target) return false;
+  if (paseoStartup(config) !== 'companion') return false;
   if (!config.paseoHome || resolve(config.paseoHome) !== config.paseoHome) return false;
   if (!ownedDirectory(config.paseoHome)) return false;
 
@@ -357,126 +351,63 @@ export async function spawnPaseoStart(
   });
 }
 
-export interface PaseoWatchdogOptions {
-  restartGraceMs?: number;
-  cooldownMs?: number;
-  missingBinaryCooldownMs?: number;
-  maxBackoffMs?: number;
-  clock?: () => number;
-  isAlive?: (paseoHome: string, now: number) => boolean;
-  startDaemon?: (paseoHome: string, signal?: AbortSignal) => Promise<PaseoStartResult>;
+interface StartupOptions {
+  isAlive?: (home: string) => boolean;
+  startDaemon?: (home: string, signal: AbortSignal) => Promise<PaseoStartResult>;
+  wait?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
-export class PaseoWatchdog {
-  private hasObservedLiveDaemon = false;
-  private connectedCount = 0;
-  private pendingRecoverySince: number | null = null;
-  private consecutiveFailures = 0;
-  private nextAttemptAt = 0;
-  private recoveries = 0;
+export class PaseoStartup {
+  private readonly connected = new AbortController();
   private lastCode: string | null = null;
-  private state: PaseoWatchdogStatus['state'] = 'idle';
+  private state: 'idle' | 'starting' | 'backoff' | 'started' = 'idle';
 
-  private readonly restartGraceMs: number;
-  private readonly cooldownMs: number;
-  private readonly missingBinaryCooldownMs: number;
-  private readonly maxBackoffMs: number;
-  private readonly clock: () => number;
-  private readonly isAlive: (paseoHome: string, now: number) => boolean;
-  private readonly startDaemon: (paseoHome: string, signal?: AbortSignal) => Promise<PaseoStartResult>;
+  constructor(private readonly options: StartupOptions = {}) {}
 
-  constructor(options: PaseoWatchdogOptions = {}) {
-    this.restartGraceMs = options.restartGraceMs ?? 4000;
-    this.cooldownMs = options.cooldownMs ?? 10000;
-    this.missingBinaryCooldownMs = options.missingBinaryCooldownMs ?? 60000;
-    this.maxBackoffMs = options.maxBackoffMs ?? 300000;
-    this.clock = options.clock ?? Date.now;
-    this.isAlive = options.isAlive ?? isPaseoPidAlive;
-    this.startDaemon = options.startDaemon ?? ((home, signal) => spawnPaseoStart(home, signal));
+  status() {
+    return { state: this.state, lastCode: this.lastCode };
   }
 
   onConnected(): void {
-    this.connectedCount += 1;
-    this.hasObservedLiveDaemon = true;
-    this.pendingRecoverySince = null;
-    this.consecutiveFailures = 0;
-    this.nextAttemptAt = 0;
+    this.connected.abort();
     this.lastCode = null;
     this.state = 'idle';
   }
 
-  async monitor(readConfig: () => Promise<Config>, signal: AbortSignal,
-                onStarted: () => void): Promise<void> {
-    while (!signal.aborted) {
+  // A runtime gets one startup phase. Once the host publishes a supervisor,
+  // a missing PID can mean an upgrade or an intentional stop.
+  async run(readConfig: () => Promise<Config>, signal: AbortSignal, onStarted: () => void) {
+    const cancelled = AbortSignal.any([signal, this.connected.signal]);
+    const wait = this.options.wait ?? ((ms, stop) => sleep(ms, undefined, { signal: stop }));
+    const start = this.options.startDaemon ?? spawnPaseoStart;
+    const alive = this.options.isAlive ?? isPaseoPidAlive;
+    let delay = 10_000;
+    while (!cancelled.aborted) {
       try {
         const config = await readConfig();
-        if (!config.target && canManageLocalPaseo(config)) {
-          if (this.isAlive(config.paseoHome, this.clock())) {
-            this.hasObservedLiveDaemon = true;
-            this.pendingRecoverySince = null;
-          } else {
-            const result = await this.ensureAfterConnectFailure(config, { signal });
-            if (result.started && !signal.aborted) onStarted();
-          }
+        if (cancelled.aborted) return;
+        if (!canManageLocalPaseo(config) || alive(config.paseoHome)) {
+          this.lastCode = null;
+          this.state = 'idle';
+          return;
+        }
+        this.state = 'starting';
+        const result = await start(config.paseoHome, cancelled);
+        if (cancelled.aborted) return;
+        this.lastCode = result.code;
+        if (result.ok) {
+          this.state = 'started';
+          onStarted();
+          return;
         }
       } catch {
-        // A transient configuration read must not terminate the runtime.
+        if (cancelled.aborted) return;
+        this.lastCode = 'PASEO_START_FAILED';
       }
-      await sleep(2000, undefined, { signal }).catch(() => {});
+      this.state = 'backoff';
+      if (this.lastCode === 'PASEO_CLI_NOT_FOUND') delay = Math.max(delay, 60_000);
+      await wait(delay, cancelled).catch(() => {});
+      delay = Math.min(300_000, delay * 2);
     }
-  }
-
-  status(): PaseoWatchdogStatus {
-    return { state: this.state, recoveries: this.recoveries, lastCode: this.lastCode };
-  }
-
-  async ensureAfterConnectFailure(
-    config: Config,
-    options: { signal?: AbortSignal } = {},
-  ): Promise<{ attempted: boolean; started: boolean; code: string | null }> {
-    if (options.signal?.aborted) return { attempted: false, started: false, code: null };
-    if (!canManageLocalPaseo(config)) {
-      this.state = 'idle';
-      this.lastCode = null;
-      return { attempted: false, started: false, code: null };
-    }
-    const now = this.clock();
-    if (this.isAlive(config.paseoHome, now)) {
-      this.state = 'recovering';
-      this.lastCode = 'PASEO_STARTING';
-      return { attempted: false, started: false, code: 'PASEO_STARTING' };
-    }
-    if (this.hasObservedLiveDaemon) {
-      if (this.pendingRecoverySince === null) this.pendingRecoverySince = now;
-      if (now - this.pendingRecoverySince < this.restartGraceMs) {
-        this.state = 'recovering';
-        this.lastCode = 'PASEO_RESTART_GRACE';
-        return { attempted: false, started: false, code: 'PASEO_RESTART_GRACE' };
-      }
-    }
-    if (now < this.nextAttemptAt) {
-      return { attempted: false, started: false, code: this.lastCode };
-    }
-
-    const connectedCount = this.connectedCount;
-    const result = await this.startDaemon(config.paseoHome, options.signal);
-    if (result.ok) {
-      this.recoveries += 1;
-      this.consecutiveFailures = 0;
-      this.nextAttemptAt = this.clock() + this.cooldownMs;
-      this.lastCode = null;
-      if (this.connectedCount === connectedCount) this.state = 'recovering';
-      return { attempted: true, started: true, code: null };
-    }
-    if (result.code === 'PASEO_START_ABORTED' || this.connectedCount !== connectedCount) {
-      return { attempted: true, started: false, code: result.code };
-    }
-    this.consecutiveFailures += 1;
-    const baseDelay = result.code === 'PASEO_CLI_NOT_FOUND' ? this.missingBinaryCooldownMs : this.cooldownMs;
-    const delay = Math.min(baseDelay * 2 ** (this.consecutiveFailures - 1), this.maxBackoffMs);
-    this.nextAttemptAt = this.clock() + delay;
-    this.lastCode = result.code ?? 'PASEO_START_FAILED';
-    this.state = result.code === 'PASEO_CLI_NOT_FOUND' ? 'unavailable' : 'backoff';
-    return { attempted: true, started: false, code: this.lastCode };
   }
 }

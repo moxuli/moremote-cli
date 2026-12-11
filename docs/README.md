@@ -15,6 +15,7 @@ for the public release and the separate host, device and cloud acceptance record
 - [Managed-update decision](decisions/0001-managed-updates.md)
 - [Event-driven delivery and notification actions](decisions/0002-event-driven-delivery.md)
 - [Managed-update implementation plan](plans/2026-11-10-managed-updates.md)
+- [Paseo startup ownership](plans/2026-12-12-paseo-startup.md)
 - [Configuration registry](configuration.md)
 - [Conventions](conventions.md)
 - [Implementation plan](plans/2026-11-10-notification-delivery.md)

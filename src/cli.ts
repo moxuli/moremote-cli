@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { rm } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import QRCode from 'qrcode';
-import { dataDirectory,loadConfig,saveConfig,validateOrigin,privateDirectory,assertOwnedDirectory,pruneRetiredPairs } from './config.js';
+import { parsePaseoStartup,paseoStartup,dataDirectory,loadConfig,saveConfig,validateOrigin,privateDirectory,assertOwnedDirectory,pruneRetiredPairs } from './config.js';
 import { OfficialClient } from './official-client.js';
 import { CloudClient } from './cloud-client.js';
 import { makeOffer,tokenHash,activatePending } from './pairing.js';
@@ -21,8 +21,9 @@ import {DEFAULT_API_ORIGIN} from './local-enrollment.js';
 const HELP=`MoRemote CLI ${VERSION} — optional Paseo 0.15.3 enhancement
 Usage: moremote-cli <command> [options]
   setup --yes             Enable automatic enrollment and own background service
-  configure --target <official-target> --api-origin <https-origin> [--cloud-on]
+  configure [--target <official-target>] [--api-origin <https-origin>] [--cloud-on]
             [--paseo-home <directory>] [--allow-loopback-http]
+            [--paseo-startup companion|external]
   check [--connect]       Redacted local checks; --connect is read-only
   pair [--json]           Expert-only private one-phone offer and activation
   run                     Foreground Paseo observer and push delivery
@@ -36,21 +37,24 @@ Usage: moremote-cli <command> [options]
   uninstall [--purge] --yes      Remove own registration/install; purge deletes own keys/journal
   --data-dir <directory>   Override CLI-only state
   --help | --version
-When bound to local PASEO_HOME, run/service automatically starts/heals Paseo after reboot or crash. No command stops or updates Paseo. Foreground run needs no installed service.
+By default, run can start a missing local Paseo at startup. Use external for a
+host-managed daemon. Explicit targets always use external startup. After startup
+the companion reconnects without starting, stopping or upgrading Paseo.
 `;
 const versionOnly=process.argv.length===3&&process.argv[2]==='--version';
 const supportedNode=Number(process.versions.node.split('.')[0])===24&&Number(process.versions.node.split('.')[1])>=13;
-const parsed=(()=>{try{return parseArgs({args:versionOnly?[]:process.argv.slice(2),allowPositionals:true,options:{help:{type:'boolean'},version:{type:'string'},'data-dir':{type:'string'},target:{type:'string'},'paseo-home':{type:'string'},'api-origin':{type:'string'},'cloud-on':{type:'boolean'},'allow-loopback-http':{type:'boolean'},connect:{type:'boolean'},json:{type:'boolean'},yes:{type:'boolean'},purge:{type:'boolean'},enable:{type:'boolean'},disable:{type:'boolean'},'pair-id':{type:'string'}}})}catch{console.error('INVALID_ARGUMENTS');process.exit(1)}})();
+const parsed=(()=>{try{return parseArgs({args:versionOnly?[]:process.argv.slice(2),allowPositionals:true,options:{help:{type:'boolean'},version:{type:'string'},'data-dir':{type:'string'},target:{type:'string'},'paseo-home':{type:'string'},'paseo-startup':{type:'string'},'api-origin':{type:'string'},'cloud-on':{type:'boolean'},'allow-loopback-http':{type:'boolean'},connect:{type:'boolean'},json:{type:'boolean'},yes:{type:'boolean'},purge:{type:'boolean'},enable:{type:'boolean'},disable:{type:'boolean'},'pair-id':{type:'string'}}})}catch{console.error('INVALID_ARGUMENTS');process.exit(1)}})();
 const args=parsed.values;const action=parsed.positionals[0];
 async function stopped(dir:string){if(await requestControl(dir,'status'))throw Error('STOP_CLI_BEFORE_CONFIGURATION')}
 async function stopOwned(dir:string,definition:ServiceDefinition){await stopService(definition);await stopManagedRuntime(dir)}
 async function main(){
  if(args.help||!action){console.log(HELP);return}if(action==='version'){console.log(VERSION);return}
  if(action!=='check'&&!supportedNode)throw Error('NODE_24_13_REQUIRED');
+ if(args['paseo-startup']!==undefined&&action!=='configure')throw Error('INVALID_ARGUMENTS');
  const dir=resolve(args['data-dir']||dataDirectory());const config=await loadConfig(dir);const definition=currentDefinition(fileURLToPath(new URL('../bin/moremote-cli.js',import.meta.url)),dir);
  const selected=readUpdateState(dir);
  if(action==='check'){const checks:{name:string;ok:boolean;code?:string}[]=[{name:'node24.13+',ok:supportedNode},{name:'configuration',ok:!!config.target||!!config.paseoHome},{name:'cloud-opt-in',ok:!config.cloudEnabled||!!config.apiOrigin}];if(args.connect){let official:OfficialClient|undefined;try{official=new OfficialClient(config);await official.connect();checks.push({name:'official-read-only-connection',ok:true});checks.push({name:'explicit-event-subscriptions',ok:official.info()?.features?.explicitEventSubscriptions===true})}catch{checks.push({name:'official-read-only-connection',ok:false,code:'OFFICIAL_CONNECTION_FAILED'})}finally{await official?.close()}}console.log(JSON.stringify({ok:checks.every(c=>c.ok),checks},null,2));if(checks.some(c=>!c.ok))process.exitCode=1;return}
- if(action==='status'){const installed=selected?false:await packageManaged();console.log(JSON.stringify({version:VERSION,configured:!!config.target,cloudEnabled:config.cloudEnabled,apiOrigin:config.apiOrigin||null,pairings:config.pairs.map(p=>({pairId:p.pairId,apiOrigin:p.apiOrigin||config.apiOrigin||null,active:p.active,revokedAt:p.revokedAt||null,expiresAt:p.expiresAt||null})),runtime:await requestControl(dir,'status'),service:await serviceStatus(definition),updates:selected??{enabled:installed,reason:installed?'MANAGED_BOOTSTRAP_REQUIRED':'SOURCE_CHECKOUT_MANUAL'}},null,2));return}
+ if(action==='status'){const installed=selected?false:await packageManaged();console.log(JSON.stringify({version:VERSION,configured:!!config.target,paseoStartup:paseoStartup(config),cloudEnabled:config.cloudEnabled,apiOrigin:config.apiOrigin||null,pairings:config.pairs.map(p=>({pairId:p.pairId,apiOrigin:p.apiOrigin||config.apiOrigin||null,active:p.active,revokedAt:p.revokedAt||null,expiresAt:p.expiresAt||null})),runtime:await requestControl(dir,'status'),service:await serviceStatus(definition),updates:selected??{enabled:installed,reason:installed?'MANAGED_BOOTSTRAP_REQUIRED':'SOURCE_CHECKOUT_MANUAL'}},null,2));return}
  if(action==='run'){if(runtimeHasLiveOwner(dir))throw Error('CLI_ALREADY_RUNNING');if(process.env.MOREMOTE_MANAGED_CHILD){try{await runRuntime(dir,VERSION)}finally{if(process.connected)process.disconnect()}return}if(selected||await packageManaged()){await ensureManaged(dir);try{process.exitCode=await runSupervisor(dir)}finally{if(process.connected)process.disconnect()}}else await runRuntime(dir,VERSION);return}
  if(action==='stop'){await stopOwned(dir,definition);console.log('MoRemote CLI stopped; official Paseo unchanged.');return}
  if(action==='setup'){
@@ -64,11 +68,14 @@ async function main(){
    if(!preparedEntry)throw Error('SETUP_CAPABILITY_REQUIRED');
    ({lingerEnabled}=await installService(currentDefinition(preparedEntry,dir)));
   }});
-  console.log('MoRemote CLI automatic enrollment, local Paseo autostart/recovery and owned per-user service enabled. Official data unchanged.');
+  console.log('MoRemote CLI automatic enrollment and owned per-user service enabled. Official data unchanged.');
   if(lingerEnabled===false)console.error('LINGER_NOT_ENABLED: run sudo loginctl enable-linger $USER for headless reboot autostart.');
   return;
  }
- if(action==='configure'){await stopped(dir);pruneRetiredPairs(config);if(config.pairs.some(p=>p.revokedAt===undefined)&&((args.target&&args.target!==config.target)||(args['api-origin']&&args['api-origin']!==config.apiOrigin)||(args['paseo-home']&&resolve(args['paseo-home'])!==config.paseoHome)))throw Error('DISABLE_OR_UNPAIR_BEFORE_RETARGETING');for(const pair of config.pairs)if(!pair.apiOrigin&&config.apiOrigin)pair.apiOrigin=config.apiOrigin;if(args.target&&args.target!==config.target){config.target=args.target;delete config.daemonServerId}if(args['paseo-home']&&resolve(args['paseo-home'])!==config.paseoHome){config.paseoHome=resolve(args['paseo-home']);delete config.daemonServerId}if(args['allow-loopback-http'])config.allowLoopbackHttp=true;if(args['api-origin'])config.apiOrigin=validateOrigin(args['api-origin'],config.allowLoopbackHttp);if(args['cloud-on']){if(!config.apiOrigin)throw Error('API_ORIGIN_REQUIRED');config.cloudEnabled=true}await saveConfig(dir,config);console.log('Configuration saved. Foreground: moremote-cli run. No service installed.');return}
+ if(action==='configure'){
+  await stopped(dir);
+  if(args['paseo-startup']!==undefined)config.paseoStartup=parsePaseoStartup(args['paseo-startup']);
+  pruneRetiredPairs(config);if(config.pairs.some(p=>p.revokedAt===undefined)&&((args.target&&args.target!==config.target)||(args['api-origin']&&args['api-origin']!==config.apiOrigin)||(args['paseo-home']&&resolve(args['paseo-home'])!==config.paseoHome)))throw Error('DISABLE_OR_UNPAIR_BEFORE_RETARGETING');for(const pair of config.pairs)if(!pair.apiOrigin&&config.apiOrigin)pair.apiOrigin=config.apiOrigin;if(args.target&&args.target!==config.target){config.target=args.target;delete config.daemonServerId}if(args['paseo-home']&&resolve(args['paseo-home'])!==config.paseoHome){config.paseoHome=resolve(args['paseo-home']);delete config.daemonServerId}if(args['allow-loopback-http'])config.allowLoopbackHttp=true;if(args['api-origin'])config.apiOrigin=validateOrigin(args['api-origin'],config.allowLoopbackHttp);if(args['cloud-on']){if(!config.apiOrigin)throw Error('API_ORIGIN_REQUIRED');config.cloudEnabled=true}await saveConfig(dir,config);console.log('Configuration saved. Foreground: moremote-cli run. No service installed.');return}
  if(action==='pair'){await stopped(dir);if(config.pairs.length>=16)throw Error('PAIRING_LIMIT');const origin=validateOrigin(config.apiOrigin??DEFAULT_API_ORIGIN,config.allowLoopbackHttp);const official=new OfficialClient(config);try{await official.connect();const info=official.info()!;config.apiOrigin=origin;config.cloudEnabled=true;config.daemonServerId=info.serverId;const {pair,offer}=makeOffer(origin);pair.daemonServerId=info.serverId;config.pairs.push(pair);await saveConfig(dir,config);const cloud=new CloudClient(origin,pair.pairId,pair.hostToken,config.allowLoopbackHttp);await cloud.create({pairId:pair.pairId,hostTokenHash:tokenHash(pair.hostToken),enrollmentTokenHash:tokenHash(pair.enrollmentToken!),expiresAt:pair.expiresAt});
  const offerJSON=JSON.stringify(offer);if(args.json)console.log(offerJSON);else{const link='moremote://enhance#'+Buffer.from(offerJSON).toString('base64url');console.log('Secret one-phone offer; scan privately. Expires in ten minutes.');console.log(await QRCode.toString(link,{type:'terminal',small:true}));console.log(link);}
  while(Date.now()<pair.expiresAt!){if(await activatePending(config,dir,pair,cloud,info.serverId,info.hostname??undefined)){console.error('Pairing activated. Run the CLI to deliver encrypted state/actions.');return}await sleep(3000)}throw Error('PAIRING_EXPIRED');}finally{await official.close()} }

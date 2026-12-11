@@ -8,7 +8,17 @@ import type {OperationJournal} from './journal.js';
 import {CONFIG_BYTES,assertStateRoot,assertStateResource,inspectResource,readPrivateText,createPrivateFile,writePrivateAtomic} from './resources.js';
 import {validateEnrollmentRecords,requestFingerprint,type EnrollmentRecord} from './enrollment-protocol.js';
 export interface Pair{pairId:string;rootKey:string;hostToken:string;apiOrigin?:string;enrollmentToken?:string;expiresAt?:number;active:boolean;claimId?:string;phoneTokenHash?:string;activationProof?:unknown;daemonServerId?:string;revokedAt?:number;relayRetiredAt?:number;automaticClientId?:string;automaticRequestId?:string}
-export interface Config{version:1;clientId:string;target?:string;paseoHome:string;apiOrigin?:string;allowLoopbackHttp:boolean;cloudEnabled:boolean;daemonServerId?:string;pairs:Pair[];localEnrollment?:{home:string};enrollmentRequests?:EnrollmentRecord[]}
+export type PaseoStartupMode = 'companion' | 'external';
+export interface Config{version:1;paseoStartup?:PaseoStartupMode;clientId:string;target?:string;paseoHome:string;apiOrigin?:string;allowLoopbackHttp:boolean;cloudEnabled:boolean;daemonServerId?:string;pairs:Pair[];localEnrollment?:{home:string};enrollmentRequests?:EnrollmentRecord[]}
+export function parsePaseoStartup(value: unknown): PaseoStartupMode {
+  if (value === 'companion' || value === 'external') return value;
+  throw Error('INVALID_PASEO_STARTUP');
+}
+
+export function paseoStartup(config: Config): PaseoStartupMode {
+  return config.target ? 'external' : config.paseoStartup ?? 'companion';
+}
+
 export function dataDirectory(env=process.env,platform=process.platform,home=homedir()){return resolve(env.MOREMOTE_CLI_HOME|| (platform==='win32'?join(env.LOCALAPPDATA||join(home,'AppData','Local'),'MoRemoteCLI'):platform==='darwin'?join(home,'Library','Application Support','MoRemoteCLI'):join(env.XDG_STATE_HOME||join(home,'.local','state'),'moremote-cli')))}
 export function validateOrigin(value:string,allowLoopback:boolean){const u=new URL(value);if(u.username||u.password||u.search||u.hash||u.pathname!=='/')throw Error('INVALID_API_ORIGIN');if(u.protocol!=='https:'&&!(allowLoopback&&u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname)))throw Error('HTTPS_REQUIRED');return u.origin}
 const ownerFile='.moremote-cli-owner';
@@ -24,6 +34,7 @@ export async function loadConfig(dir:string):Promise<Config>{
  let raw:string;try{assertStateRoot(dir);raw=readPrivateText(join(dir,'config.json'),CONFIG_BYTES).text}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;return {version:1,clientId:'moremote-cli-'+randomUUID(),paseoHome:process.env.PASEO_HOME||join(homedir(),'.paseo'),allowLoopbackHttp:false,cloudEnabled:false,pairs:[]}}
  if(Buffer.byteLength(raw)>CONFIG_BYTES)throw Error('CONFIG_LIMIT');const c=JSON.parse(raw) as Config;
  if(c.version!==1||typeof c.clientId!=='string'||!c.clientId.startsWith('moremote-cli-')||c.clientId.length>256||typeof c.paseoHome!=='string'||!c.paseoHome||c.paseoHome.length>4096||c.target!==undefined&&(typeof c.target!=='string'||!c.target||c.target.length>16384)||!Array.isArray(c.pairs)||c.pairs.length>16||typeof c.cloudEnabled!=='boolean'||typeof c.allowLoopbackHttp!=='boolean')throw Error('INVALID_CONFIG');
+ if(c.paseoStartup!==undefined)parsePaseoStartup(c.paseoStartup);
  if(c.apiOrigin)c.apiOrigin=validateOrigin(c.apiOrigin,c.allowLoopbackHttp);
  if(c.localEnrollment&&(typeof c.localEnrollment.home!=='string'||!c.localEnrollment.home||c.localEnrollment.home.length>4096||resolve(c.localEnrollment.home)!==c.localEnrollment.home))throw Error('INVALID_ENROLLMENT_HOME');
  if(c.enrollmentRequests!==undefined){

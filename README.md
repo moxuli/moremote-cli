@@ -3,7 +3,7 @@
 Optional, independent Apache-2.0 computer companion for MoRemote and an **unmodified Paseo 0.15.3** daemon. Existing official-only clients keep working without this project or its cloud.
 
 Canonical repository/command: `moremote-cli`; public npm package:
-**`@moxuli/moremote`** (release **0.1.12**); source entry: `bin/moremote-cli.js`.
+**`@moxuli/moremote`** (release **0.1.16**); source entry: `bin/moremote-cli.js`.
 There is no unscoped npm alias or automatic adoption of foreign/old state.
 
 ## Install the published package
@@ -17,9 +17,30 @@ Requires an available public package and a user-owned npm prefix; never use sudo
 or upgrade global Node/tools on this project's behalf. First installed-package
 `run` or explicit `service-install --yes` creates an independently owned private
 managed installation with automatic updates enabled. Source-checkout `run`
-alone stays manual. When bound to a local `PASEO_HOME` (without `--target`),
-`run` and the owned service automatically start or self-heal the local Paseo
-daemon after a reboot or crash, while `stop` and `uninstall` leave Paseo untouched. No command upgrades or stops the official daemon.
+alone stays manual.
+
+### Who starts Paseo?
+
+On startup the companion can launch a missing, initialized local Paseo using
+its saved settings. After finding or starting a supervisor it only reconnects.
+Paseo handles its own relay and worker recovery. To restart a whole supervisor
+after it exits, use a host service manager.
+
+If a system service starts Paseo, **choose external startup before running
+the companion**. This is especially important when `paseo daemon run` gets
+relay settings from the environment. A plain `paseo daemon start` uses the
+saved configuration and could select a different endpoint.
+
+```sh
+moremote-cli configure --paseo-startup external
+moremote-cli status
+```
+
+For an existing installation, stop the companion first, apply the setting,
+then resume the companion with `run` or `service-install --yes`. The setting
+preserves the selected host and phone pairings. Use `companion` to restore
+the default. Explicit targets always use external startup. The companion's
+login service requires a user session on macOS and Windows.
 
 ## Build and foreground use
 
@@ -34,7 +55,7 @@ node bin/moremote-cli.js check --connect
 node bin/moremote-cli.js run
 ```
 
-The example endpoint is synthetic. Omit `--target` to use the official `paseo.pid` listen address under `PASEO_HOME` (otherwise the platform home’s `.paseo`). Auth follows the official CLI: target password, then `PASEO_PASSWORD`, otherwise a rotating local credential only when the selected target exactly matches the pid listen address after official normalization. Credentials are never printed or uploaded. No automatic daemon start or upgrade.
+The example endpoint is synthetic. Omit `--target` to use the official `paseo.pid` listen address under `PASEO_HOME` (otherwise the platform home’s `.paseo`). Auth follows the official CLI: target password, then `PASEO_PASSWORD`, otherwise a rotating local credential only when the selected target exactly matches the pid listen address after official normalization. Credentials are never printed or uploaded. The companion never upgrades Paseo.
 
 ## Connect once through official Paseo
 

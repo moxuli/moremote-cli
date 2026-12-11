@@ -46,3 +46,32 @@ test('actual lifecycle commands preserve official-like foreign data and demand e
   await f.verify();
  }finally{await rm(home,{recursive:true,force:true})}
 });
+
+test('startup ownership persists independently of endpoint and pairing identity', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'mr-start-'));
+  try {
+    const f = await fixture(home);
+    const configPath = join(home, 'state', 'config.json');
+    const configure = (mode: string) => f.cli(['configure', '--paseo-startup', mode]);
+    const policy = async () => JSON.parse((await f.cli(['status'])).out).paseoStartup;
+    assert.equal((await f.cli(['configure'])).code, 0);
+    const saved = JSON.parse(await readFile(configPath, 'utf8'));
+    saved.daemonServerId = 'srv_pinned';
+    await writeFile(configPath, JSON.stringify(saved));
+    const external = await configure('external');
+    assert.equal(external.code, 0, external.error);
+    assert.deepEqual(JSON.parse(await readFile(configPath, 'utf8')), { ...saved, paseoStartup: 'external' });
+    assert.equal(await policy(), 'external');
+    assert.notEqual((await configure('typo')).code, 0);
+    assert.equal(await policy(), 'external');
+    assert.equal((await configure('companion')).code, 0);
+    assert.equal(await policy(), 'companion');
+    assert.equal((await f.cli(['configure', '--target', '127.0.0.1:12345'])).code, 0);
+    assert.equal(await policy(), 'external');
+    await writeFile(configPath, JSON.stringify({ ...saved, paseoStartup: false }));
+    assert.notEqual((await f.cli(['check'])).code, 0);
+    await f.verify();
+  } finally {
+    await rm(home, {recursive:true, force:true});
+  }
+});

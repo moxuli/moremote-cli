@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.16 — 2026-12-12
 
+- Keep local Paseo startup at companion launch. After startup, reconnect without racing a daemon upgrade or undoing an intentional stop. Use a host service for full supervisor replacement.
+- Set `configure --paseo-startup external` to leave startup entirely to a host service, including at login. The effective mode appears in status. The runtime diagnostic `paseoStartup` replaces `paseoWatchdog`.
 - Start the Windows sign-in companion without a visible console. Migrate enabled owned stock tasks in place while preserving their retained Node entry and failure recovery.
 
 ## 0.1.15 — 2026-11-27

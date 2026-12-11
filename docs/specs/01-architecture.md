@@ -6,10 +6,11 @@
 ## Purpose and boundaries
 
 MoRemote CLI (`moremote-cli`) is the optional open-source enhancement layer for MoRemote.
-It consumes official Paseo interfaces. It never patches, forks, replaces, stops or
-silently updates Paseo. When bound to a local initialized `PASEO_HOME` (without
-an explicit `--target`), the companion runtime may launch `paseo daemon start`
-after a reboot or crash so paired phones can reconnect automatically. The official
+It consumes official Paseo interfaces. The companion can start an absent
+local supervisor at companion startup. Operators with an existing service
+manager can delegate startup entirely to that manager. Paseo owns relay
+reconnection and worker crash recovery. Once the supervisor is present, the
+companion reconnects as a client and leaves the process alone. The official
 daemon continues owning agents, sessions, tools and approvals. Baseline MoRemote
 works without this companion.
 

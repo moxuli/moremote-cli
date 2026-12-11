@@ -6,7 +6,7 @@ Config schema1 lives in config.json beneath the companion state directory. It co
 Existing resource ownership is checked before mutation, not inferred from filenames. SQLite application_id remains 0x4d524331 (MRC1, MoRemote CLI v1); the journal schema is unchanged. Read it through an immutable read-only probe before opening a writer; foreign/unmarked databases are rejected, never migrated/adopted. Unreleased development databases without that identity require a fresh temporary CLI state directory, not changes to official data. Runtime locks/records carry versioned CLI ownership and instance/token identity; socket cleanup requires matching provenance/inode. Atomic JSON replacement flushes file data and the POSIX parent directory before dependent tombstone cleanup. CLI root/managed markers, runtime owners and client prefixes change together; preserving the SQLite identity does not authorize old-state adoption.
 Each pairing retains its explicit API origin through retirement. Local revokedAt and original child audit deadlines are never renewed by retries. Retired-key cleanup durably removes credentials before their no-longer-needed tombstones; no old pairing is resurrected. Expired pending offers are pruned24hours after original expiry. Managed selection is separate from pairing/config JSON: `managed/update.json` records only verified exact scoped packages, retained bootstrap/previous, candidate/error/compatibility and persisted discovery deadlines. `managed/auto-disabled` is an independent marked opt-out that wins during staging. Roots and managed directories retain separate ownership markers, foreign entries block purge, and official/companion data paths must not overlap.
 
-MOREMOTE_CLI_HOME or --data-dir overrides platform state defaults: ~/Library/Application Support/MoRemoteCLI on macOS, LOCALAPPDATA/MoRemoteCLI on Windows, XDG_STATE_HOME/moremote-cli (fallback ~/.local/state/moremote-cli) on Linux. PASEO_HOME selects the official read-only home, PASEO_PASSWORD matches official CLI password precedence. Only paseo.pid and local-credential are read under the official home, only at an explicit connection. No credential discovery scans or official writes. The unpublished former moremote-companion identity has no command/env aliases or automatic state adoption.
+MOREMOTE_CLI_HOME or --data-dir overrides platform state defaults: ~/Library/Application Support/MoRemoteCLI on macOS, LOCALAPPDATA/MoRemoteCLI on Windows, XDG_STATE_HOME/moremote-cli (fallback ~/.local/state/moremote-cli) on Linux. PASEO_HOME selects the official read-only home, PASEO_PASSWORD matches official CLI password precedence. Connection attempts read only paseo.pid and local-credential under the official home. Local startup eligibility also checks initialized home files as described below. No credential discovery scans or official writes. The unpublished former moremote-companion identity has no command/env aliases or automatic state adoption.
 
 Unreleased single-pairing onboarding uses explicit `setup --yes`: stop only the
 owned CLI runtime/service, reload its latest configuration, authenticate the
@@ -22,16 +22,33 @@ enabling the feature, then moves active/bootstrap while retaining previous
 packages, pairs/custom origin and the independent auto-update opt-out.
 `SETUP_CURRENT_PACKAGE_UNAVAILABLE`/`SETUP_CAPABILITY_REQUIRED` are failures,
 never enabled success or an older-package fallback. Nothing patches/upgrades/stops
-official Paseo or global tools. When configured without `--target` against an
-initialized local `paseoHome` matching `daemonServerId` (fail-closed on missing or
-unsafe `server-id`), the runtime includes a local Paseo watchdog (`paseo daemon start
---home <paseoHome> --timeout 15`, resolving `PATH`, node sibling bins, and `.npmrc`
-prefix without shell wrappers) for login/boot autostart and crash recovery after a
-brief restart grace window; Linux units set `KillMode=process`, isolate watchdog
-launches in a transient `systemd-run --user --scope` when running under systemd, and
-attempt non-interactive `loginctl --no-ask-password enable-linger`; macOS LaunchAgents
-set `AbandonProcessGroup`. The local watchdog was introduced in CLI 0.1.10.
-It now checks the owned local daemon independently of cloud availability.
+official Paseo or global tools.
+
+## Selecting the Paseo startup owner
+
+`configure --paseo-startup companion|external` sets the optional schema-1
+`paseoStartup` field while the companion is stopped. It is independent of
+pairing and automatic updates. A missing field selects `companion`. Invalid
+values fail validation. An explicit target always implies `external`.
+`status` reports the effective mode and `runtime.paseoStartup` reports
+the current startup stage and last error code when a runtime is present.
+
+Choose `external` when another service controls Paseo. The companion never
+attempts a launch, including after login with an empty or stale process record.
+Older runtimes predating 0.1.16 ignore this preference.
+
+In `companion` mode the startup check verifies local ownership and initialization
+using config, keypair, server identity and process files. A pinned identity
+must match. An absent supervisor can be started using `paseo daemon start`
+and the saved local configuration. Failures retry with bounded backoff
+independent of cloud work. A live supervisor, successful start or authenticated
+connection ends that phase for the lifetime of this runtime. There is no
+ongoing PID poll or restart on a disconnect. The host service owns subsequent
+supervisor replacement. Worker and relay recovery remain inside Paseo.
+
+Local launches under systemd use an isolated user scope. The companion installer
+attempts to enable user lingering on Linux. macOS and Windows start the
+installed companion after user login.
 
 On Windows, the owned background task uses a windowless launcher after the
 current user signs in. The CLI builds the bundled launcher using the system

@@ -157,6 +157,27 @@ unchanged. Both domains directly serve the same notification backend; the
 default change authorizes no redirect, old-pair migration or protocol change.
 Custom-domain DNS/TLS verification is a release prerequisite.
 
+## Paseo lifecycle ownership
+
+Foreground and installed companions share the same startup policy. The
+default, `companion`, can start an initialized local home when its supervisor
+is absent at companion startup. It retries unsuccessful launches with
+bounded backoff independently of cloud work. An observed live supervisor,
+a successful launch or an authenticated connection ends startup for this
+runtime. A later disconnect or missing process record during an upgrade
+never starts another supervisor. A host service handles full supervisor
+replacement after startup. Paseo handles worker crashes and relay reconnects.
+
+With `external` startup, even a cold start waits for the host service. An
+explicit target is always external. The setting survives upgrades and setup
+without retargeting or unpairing. An invalid setting cannot authorize launch.
+Status exposes the effective policy without revealing the address.
+
+On reconnect the client rereads the published local endpoint and credential,
+checks the pinned identity before subscribing and preserves journaled
+operations. No outage authorizes stopping or modifying Paseo, deleting its
+process record, changing pairings or replaying a previous operation.
+
 ## Official compatibility and observation
 
 Pin client/protocol0.15.3. createHostClient from client/node and exported internal/daemon-client types are the inspected API. Use clientType cli and a distinct companion clientId. Missing explicitEventSubscriptions fails closed. Subscribe only agent_attention_required, agent_permission_request, agent_permission_resolved, status.server_info with official remote notifications disabled. Never call client_heartbeat, clear_agent_attention, workspace read acknowledgement or register_push_token. Inspected SDK automatic liveness uses bare protocol ping (10s), not visible-user presence. Actual synthetic WebSocket consumers exercise the real adapter/SDK, await that liveness interval, verify wire traffic, then lose send/permission acknowledgements and reconnect without a second mutation.
