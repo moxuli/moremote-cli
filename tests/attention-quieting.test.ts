@@ -63,6 +63,12 @@ test('a managing Bot that is not live does not quiet anything',async()=>{
  for(const [name,state] of [['dormant',dormant],['archived',archived],['stopped',stopped]] as const)
   assert.equal(await shouldQuiet(managed,'question',reads([state],byBot),now),false,name);
  assert.equal(await shouldQuiet(managed,'question',reads([],byBot),now),false,'unknown Bot');
+ // Liveness is judged after the reads: the window can close while they run.
+ const edge=agent('synthetic-bot',{labels:{'moremote.bot':'1'},lastUserMessageAt:'2026-01-01T00:00:00Z'});
+ let clock=now;const slow=reads([edge],byBot);const turnStarter=slow.turnStarter;
+ slow.turnStarter=async()=>{clock=now+1;return turnStarter()};
+ assert.equal(await shouldQuiet(managed,'question',slow,()=>clock),false,'the Bot went dormant during the reads');
+ assert.equal(await shouldQuiet(managed,'question',reads([edge],byBot),()=>now),true);
 });
 
 test('a live Bot wake is silent except for its questions and permissions',async()=>{
@@ -100,6 +106,7 @@ test('the first entry of a turn tells who started it',()=>{
  assert.equal(turnStarterFrom(entries,{turnId:'t9',wholeTurn:false,hasOlder:false}),null,'turn not in the page');
  assert.equal(turnStarterFrom([work('t1'),work('t1')],{wholeTurn:false,hasOlder:false}),null,'neither a user nor an agent message');
  assert.equal(turnStarterFrom([work(),work()],{wholeTurn:false,hasOlder:false}),null,'no turn IDs');
+ assert.equal(turnStarterFrom([fromAgent('t1','synthetic-bot'),work('t1'),user(),work()],{wholeTurn:false,hasOlder:false}),null,'an untagged newer turn is unknown, not the older tagged one');
  assert.equal(turnStarterFrom([fromAgent('t1','')],{wholeTurn:true,hasOlder:true}),null,'no sender');
 });
 

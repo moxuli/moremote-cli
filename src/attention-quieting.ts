@@ -38,12 +38,13 @@ export function isLiveBot(agent:AgentSnapshotPayload,now:number){
 
 /**
  * The first entry of a turn: a user message, or an agent message naming its sender.
- * An item page whose first entry belongs to the turn may have cut it, unless the page
- * holds whole turns or has nothing older.
+ * Without an explicit turn, the turn is the newest entry's; an untagged newest entry
+ * is unknown ownership. An item page whose first entry belongs to the turn may have
+ * cut it, unless the page holds whole turns or has nothing older.
  */
 export function turnStarterFrom(entries:readonly {turnId?:string;item:unknown}[],
  window:{turnId?:string;wholeTurn:boolean;hasOlder:boolean}):TurnStarter|null{
- const turnId=window.turnId??entries.findLast(entry=>nonempty(entry.turnId))?.turnId?.trim();
+ const turnId=nonempty(window.turnId)??nonempty(entries.at(-1)?.turnId);
  if(!turnId)return null;
  const index=entries.findIndex(entry=>entry.turnId?.trim()===turnId);
  if(index<0||(index===0&&window.hasOlder&&!window.wholeTurn))return null;
@@ -53,8 +54,9 @@ export function turnStarterFrom(entries:readonly {turnId?:string;item:unknown}[]
  return typeof sender==='string'&&sender.trim()?{turnId,by:'agent',senderId:sender.trim()}:null;
 }
 
-/** Never throws: a failed read delivers the alert as before. */
-export async function shouldQuiet(agent:AgentSnapshotPayload,kind:AttentionKind,reads:QuietReads,now=Date.now()):Promise<boolean>{
+/** Never throws: a failed read delivers the alert as before. Liveness uses the clock after each read. */
+export async function shouldQuiet(agent:AgentSnapshotPayload,kind:AttentionKind,reads:QuietReads,now:number|(()=>number)=Date.now):Promise<boolean>{
+ const clock=typeof now==='function'?now:()=>now;
  if(!quietCandidate(agent))return false;
  try{
   const parentId=label(agent,PARENT);
@@ -64,14 +66,15 @@ export async function shouldQuiet(agent:AgentSnapshotPayload,kind:AttentionKind,
    const own=nonempty(agent.workspaceId), theirs=nonempty(parent?.workspaceId);
    if(!own||!theirs||own===theirs)return true;
   }
-  const supervisor=label(agent,SUPERVISOR), selfBot=isLiveBot(agent,now);
-  if(!selfBot&&(!supervisor||supervisor===agent.id))return false;
+  const supervisor=label(agent,SUPERVISOR);
+  if(!label(agent,BOT)&&(!supervisor||supervisor===agent.id))return false;
   const starter=await reads.turnStarter(agent);
+  const selfBot=isLiveBot(agent,clock());
   if(starter?.by!=='agent')return false;
   // A wake: the Bot's own message. Its questions are how it reaches its user.
   if(selfBot&&starter.senderId===agent.id)return kind==='finished'||kind==='error';
   if(!supervisor||supervisor===agent.id||starter.senderId!==supervisor)return false;
   const managing=await reads.agent(supervisor);
-  return managing!==null&&isLiveBot(managing,now);
+  return managing!==null&&isLiveBot(managing,clock());
  }catch{return false}
 }

@@ -128,3 +128,18 @@ shows that the canonical whole-turn tail starts a Bot-started turn with an
 
 Physical notification checks need a published companion, and publishing needs
 the owner's explicit order.
+
+## Review
+
+A read-only Codex review of `26f9578` found seven defects. Each now has a
+regression test that fails on `26f9578`:
+
+- An untagged newest entry is unknown ownership, not the older tagged turn.
+- Only the exact agent ID counts; the daemon also resolves titles and prefixes.
+- Bot liveness uses the clock after the reads.
+- The terminal decision runs while its read is still fenced, so a newer
+  snapshot or event retires it.
+- The turn read must describe the alert's turn: the terminal snapshot must
+  still match, and a request's active turn must be unchanged.
+- A pending request keeps the decision from the turn it was first seen in.
+- Turn reads share the two preview slots.

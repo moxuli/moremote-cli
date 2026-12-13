@@ -45,6 +45,7 @@ export class OfficialClient implements OfficialOperations{
  private previewAgents=new Map<string,AgentSnapshotPayload>();
  private pendingTasks=new Map<string,ReturnType<typeof projectTask>>();
  private turnStarters=new Map<string,TurnStarter>();
+ private requestQuiet=new Map<string,Promise<boolean>>();
  constructor(readonly config:Config,private journal?:OperationJournal,onDisplayChange?:()=>void){const target=config.target||localListen(config.paseoHome);const password=parseHostTarget(target).password||process.env.PASEO_PASSWORD;
  this.sdk=createHostClient(target,{clientId:config.clientId,clientType:'cli',appVersion:'moremote-cli/0.1.0',...(password?{password}:{localCredential:()=>readLocalCredentialForTarget(config.paseoHome,target)}),reconnect:{enabled:false},connectTimeoutMs:15000,logger:{debug(){},info(){},warn(){},error(){}}});this.liveDirectory=new LiveDirectory(this.sdk,onDisplayChange);}
  async connect(onAuthenticated?:()=>void){await this.sdk.connect();const info=this.info();if(!info||info.features?.explicitEventSubscriptions!==true){await this.sdk.close();throw Error('EXPLICIT_SUBSCRIPTIONS_REQUIRED')}if(this.config.daemonServerId&&info.serverId!==this.config.daemonServerId){await this.sdk.close();throw Error('DAEMON_IDENTITY_CHANGED')}
@@ -88,32 +89,31 @@ export class OfficialClient implements OfficialOperations{
  liveActivitySnapshot(){const agents=this.liveDirectory.snapshot();return agents?{daemonServerId:this.serverId,hostName:this.info()?.hostname||hostname(),agents,workspaces:this.liveDirectory.workspaces(),requestWorkspace:(id:string)=>this.liveDirectory.requestWorkspace(id)}:null}
  info():ServerInfoStatusPayload|null{return this.sdk.getLastServerInfoMessage()}
  private emit(event:Attention){if(Number.isSafeInteger(event.timestamp)&&event.timestamp>=0)for(const cb of this.callbacks)cb(event)}
- // Decision 0003: hidden children and Bot-driven turns do not alert. Unlabelled agents emit at once.
- private emitUnlessQuiet(agent:AgentSnapshotPayload|undefined,event:Attention){
-  if(!agent||!quietCandidate(agent)){this.emit(event);return}
-  void this.quiet(agent,event.kind).then(quiet=>{if(!quiet)this.emit(event)});
- }
- private quiet(agent:AgentSnapshotPayload,kind:AttentionKind){
+ // Decision 0003: hidden children and Bot-driven turns do not alert. Unlabelled agents never pay a read.
+ private quiet(agent:AgentSnapshotPayload,kind:AttentionKind,accept:(current:AgentSnapshotPayload)=>boolean){
   return shouldQuiet(agent,kind,{
-   agent:async agentId=>(await this.sdk.fetchAgent({agentId,timeout:15000}))?.agent??null,
-   turnStarter:target=>this.readTurnStarter(target),
+   // The daemon also resolves titles and prefixes; only the exact agent is evidence.
+   agent:async agentId=>{const found=(await this.sdk.fetchAgent({agentId,timeout:15000}))?.agent;return found?.id===agentId?found:null},
+   turnStarter:target=>this.readTurnStarter(target,accept),
   });
  }
- /** One bounded canonical read; a whole turn when the daemon pages by turn. Cached per turn. */
- private async readTurnStarter(agent:AgentSnapshotPayload){
+ /** One bounded canonical tail in a preview slot; a whole turn when the daemon pages by turn. */
+ private async readTurnStarter(agent:AgentSnapshotPayload,accept:(current:AgentSnapshotPayload)=>boolean){
   const turnId=agent.activeTurn?.turnId;
   const cached=turnId?this.turnStarters.get(agent.id+'\n'+turnId):undefined;
   if(cached)return cached;
   const wholeTurn=(this.info()?.features as Record<string,unknown>|undefined)?.wholeTurnTimeline===true;
-  const timeline=await this.sdk.fetchAgentTimeline(agent.id,{direction:'tail',projection:'canonical',timeout:5000,
-   ...(wholeTurn?{wholeTurns:true,limit:1}:{limit:100})});
-  if(timeline.agentId!==agent.id||timeline.staleCursor||timeline.gap)return null;
+  const timeline=await this.withPreviewSlot(()=>this.sdk.fetchAgentTimeline(agent.id,{direction:'tail',projection:'canonical',timeout:5000,
+   ...(wholeTurn?{wholeTurns:true,limit:1}:{limit:100})}));
+  // The page must describe the same turn the alert came from.
+  if(timeline.agentId!==agent.id||timeline.staleCursor||timeline.gap||!timeline.agent||!accept(timeline.agent))return null;
   const starter=turnStarterFrom(timeline.entries,{turnId,wholeTurn,hasOlder:timeline.hasOlder===true});
-  if(starter){
-   if(this.turnStarters.size>=LIMITS.attention)this.turnStarters.delete(this.turnStarters.keys().next().value!);
-   this.turnStarters.set(agent.id+'\n'+starter.turnId,starter);
-  }
+  if(starter)this.remember(this.turnStarters,agent.id+'\n'+starter.turnId,starter);
   return starter;
+ }
+ private remember<V>(map:Map<string,V>,key:string,value:V){
+  if(map.size>=LIMITS.attention&&!map.has(key))map.delete(map.keys().next().value!);
+  map.set(key,value);
  }
  private emitRequest(agentId:string,request:AgentSnapshotPayload['pendingPermissions'][number]){
   const occurrence=this.journal?.currentOccurrence(this.serverId,agentId,request.id);
@@ -122,7 +122,18 @@ export class OfficialClient implements OfficialOperations{
   // still describe an older finished turn; never use it to expire a new request.
   // Runtime journals retain one observation clock per exact current occurrence.
   const agent=this.previewAgents.get(agentId);
-  this.emitUnlessQuiet(agent,{agentId,requestId:request.id,occurrence,kind:request.kind==='question'?'question':'permission',timestamp:occurrence?.createdAt??Date.now(),...(agent?{preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),request.kind==='question'?'question':'permission',request)}:{})});
+  const kind=request.kind==='question'?'question':'permission';
+  const event:Attention={agentId,requestId:request.id,occurrence,kind,timestamp:occurrence?.createdAt??Date.now(),...(agent?{preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),kind,request)}:{})};
+  if(!agent||!quietCandidate(agent)){this.emit(event);return}
+  // A request belongs to the turn it was first seen in, so later turns never reclassify it.
+  const key=occurrence?.occurrenceId??agentId+'\n'+request.id;
+  let decision=this.requestQuiet.get(key);
+  if(!decision){
+   const turn=agent.activeTurn?.turnId??null;
+   decision=this.quiet(agent,kind,current=>(current.activeTurn?.turnId??null)===turn);
+   this.remember(this.requestQuiet,key,decision);
+  }
+  void decision.then(quiet=>{if(!quiet&&(!occurrence||this.journal?.isCurrent(occurrence)))this.emit(event)});
  }
  private async withPreviewSlot<T>(body:()=>Promise<T>):Promise<T>{
  const lane=this.previewLane++%this.previewLanes.length;
@@ -147,6 +158,11 @@ export class OfficialClient implements OfficialOperations{
    else if(!timeline.staleCursor&&!timeline.gap)entries=timeline.entries;
   }catch{ /* Title/host remain useful when an optional read fails; never delay beyond five seconds. */ }
  }
+ // Decided while the read is fenced: a newer event or snapshot still retires it.
+ let quiet=false;
+ if(!published&&read.valid&&!read.next&&agent&&canonical!==null&&quietCandidate(agent)&&this.terminalReads.get(event.agentId)===read){
+  quiet=await this.quiet(agent,event.kind,current=>{const same=this.terminalTimestamp(current,event)===canonical;if(!same)read.valid=false;return same});
+ }
  if(this.terminalReads.get(event.agentId)!==read)return;
  this.terminalReads.delete(event.agentId);
  if(read.next){this.readTerminal(read.next);return}
@@ -156,7 +172,7 @@ export class OfficialClient implements OfficialOperations{
   this.terminalPublished.set(event.agentId,event.kind+':'+timestamp);
   recoverLiveTurn?.(agent,event.kind,timestamp);
   // Published even when quiet, so recovery never retries it.
-  this.emitUnlessQuiet(agent,{agentId:event.agentId,kind:event.kind,timestamp,preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),event.kind,undefined,entries)});
+  if(!quiet)this.emit({agentId:event.agentId,kind:event.kind,timestamp,preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),event.kind,undefined,entries)});
  }
  };
  // One bounded optional canonical tail, never an additional live subscription or write.
@@ -228,5 +244,5 @@ export class OfficialClient implements OfficialOperations{
   }
  }
  return {...this.notificationSnapshot(),hostName:(info.hostname||hostname()).slice(0,256),measuredAt:Date.now()};}finally{this.requestReads.delete(read)}}
- async close(){this.liveDirectory.stop();this.callbacks.clear();this.terminalPublished.clear();this.previewAgents.clear();this.pendingTasks.clear();this.turnStarters.clear();this.terminalReads.clear();this.requestReads.clear();this.unlisten?.();await this.subscription?.release().catch(()=>{});await this.sdk.close()}
+ async close(){this.liveDirectory.stop();this.callbacks.clear();this.terminalPublished.clear();this.previewAgents.clear();this.pendingTasks.clear();this.turnStarters.clear();this.requestQuiet.clear();this.terminalReads.clear();this.requestReads.clear();this.unlisten?.();await this.subscription?.release().catch(()=>{});await this.sdk.close()}
 }
