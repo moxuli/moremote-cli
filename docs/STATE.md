@@ -4,6 +4,13 @@ The [event-driven delivery decision](decisions/0002-event-driven-delivery.md)
 records why idle queue reads were removed, why notification actions open the
 conversation, and why terminal activities can use an already verified title.
 
+## Public 0.1.18 — 2026-12-13 UTC
+
+[Release and verification](releases/v0.1.18.md): linked-host Bot turns stay
+quiet, Paseo Desktop starts on Windows without a console window, and
+`PASEO_HOME` matches Paseo. Next: a live Paseo Desktop install on Windows and
+a physical phone check.
+
 ## Public 0.1.17 — 2026-12-13 UTC
 
 [Release and verification](releases/v0.1.17.md) ships the
