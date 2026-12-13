@@ -46,6 +46,7 @@ export class OfficialClient implements OfficialOperations{
  private pendingTasks=new Map<string,ReturnType<typeof projectTask>>();
  private turnStarters=new Map<string,TurnStarter>();
  private requestQuiet=new Map<string,Promise<boolean>>();
+ private closed=false;
  constructor(readonly config:Config,private journal?:OperationJournal,onDisplayChange?:()=>void){const target=config.target||localListen(config.paseoHome);const password=parseHostTarget(target).password||process.env.PASEO_PASSWORD;
  this.sdk=createHostClient(target,{clientId:config.clientId,clientType:'cli',appVersion:'moremote-cli/0.1.0',...(password?{password}:{localCredential:()=>readLocalCredentialForTarget(config.paseoHome,target)}),reconnect:{enabled:false},connectTimeoutMs:15000,logger:{debug(){},info(){},warn(){},error(){}}});this.liveDirectory=new LiveDirectory(this.sdk,onDisplayChange);}
  async connect(onAuthenticated?:()=>void){await this.sdk.connect();const info=this.info();if(!info||info.features?.explicitEventSubscriptions!==true){await this.sdk.close();throw Error('EXPLICIT_SUBSCRIPTIONS_REQUIRED')}if(this.config.daemonServerId&&info.serverId!==this.config.daemonServerId){await this.sdk.close();throw Error('DAEMON_IDENTITY_CHANGED')}
@@ -68,7 +69,7 @@ export class OfficialClient implements OfficialOperations{
  void this.readCurrent(p.agentId,agent=>{for(const r of agent?.pendingPermissions||[])this.emitRequest(p.agentId,r)}).catch(()=>{});
  }}
  if(message.type==='agent_permission_request'){const p=message.payload;this.fenceRequestReads(p.agentId,++this.observationOrder);void this.readCurrent(p.agentId,agent=>{const r=agent?.pendingPermissions?.find(r=>r.id===p.request.id);if(r)this.emitRequest(p.agentId,r)}).catch(()=>{})}
- if(message.type==='agent_permission_resolved'){const p=message.payload;this.fenceRequestReads(p.agentId,++this.observationOrder);this.journal?.resolution(this.serverId,p.agentId,p.requestId,this.generation,p.resolution);const task=this.pendingTasks.get(p.agentId);if(task){task.pendingRequests=task.pendingRequests.filter(r=>r.requestId!==p.requestId);if(!task.pendingRequests.length)this.pendingTasks.delete(p.agentId)}}
+ if(message.type==='agent_permission_resolved'){const p=message.payload;this.fenceRequestReads(p.agentId,++this.observationOrder);this.journal?.resolution(this.serverId,p.agentId,p.requestId,this.generation,p.resolution);this.requestQuiet.delete(p.agentId+'\n'+p.requestId);const task=this.pendingTasks.get(p.agentId);if(task){task.pendingRequests=task.pendingRequests.filter(r=>r.requestId!==p.requestId);if(!task.pendingRequests.length)this.pendingTasks.delete(p.agentId)}}
  });
  // The SDK keeps an unacknowledged subscription pending across disconnects.
  // This adapter reconnects with a fresh client, so the old wait must end.
@@ -106,7 +107,7 @@ export class OfficialClient implements OfficialOperations{
   const timeline=await this.withPreviewSlot(()=>this.sdk.fetchAgentTimeline(agent.id,{direction:'tail',projection:'canonical',timeout:5000,
    ...(wholeTurn?{wholeTurns:true,limit:1}:{limit:100})}));
   // The page must describe the same turn the alert came from.
-  if(timeline.agentId!==agent.id||timeline.staleCursor||timeline.gap||!timeline.agent||!accept(timeline.agent))return null;
+  if(timeline.agentId!==agent.id||!timeline.agent||!accept(timeline.agent)||timeline.staleCursor||timeline.gap)return null;
   const starter=turnStarterFrom(timeline.entries,{turnId,wholeTurn,hasOlder:timeline.hasOlder===true});
   if(starter)this.remember(this.turnStarters,agent.id+'\n'+starter.turnId,starter);
   return starter;
@@ -124,16 +125,23 @@ export class OfficialClient implements OfficialOperations{
   const agent=this.previewAgents.get(agentId);
   const kind=request.kind==='question'?'question':'permission';
   const event:Attention={agentId,requestId:request.id,occurrence,kind,timestamp:occurrence?.createdAt??Date.now(),...(agent?{preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),kind,request)}:{})};
-  if(!agent||!quietCandidate(agent)){this.emit(event);return}
-  // A request belongs to the turn it was first seen in, so later turns never reclassify it.
-  const key=occurrence?.occurrenceId??agentId+'\n'+request.id;
+  const decision=agent&&quietCandidate(agent)?this.requestDecision(agent,request):null;
+  if(!decision){this.emit(event);return}
+  void decision.then(quiet=>{if(!quiet&&!this.closed&&(!occurrence||this.journal?.isCurrent(occurrence)))this.emit(event)}).catch(()=>{});
+ }
+ /** A request is decided once, against the turn it was first observed in; later turns never reclassify it. */
+ private requestDecision(agent:AgentSnapshotPayload,request:AgentSnapshotPayload['pendingPermissions'][number]){
+  const occurrence=this.journal?.currentOccurrence(this.serverId,agent.id,request.id);
+  if(this.journal&&!occurrence)return null;
+  const key=occurrence?.occurrenceId??agent.id+'\n'+request.id;
   let decision=this.requestQuiet.get(key);
   if(!decision){
-   const turn=agent.activeTurn?.turnId??null;
-   decision=this.quiet(agent,kind,current=>(current.activeTurn?.turnId??null)===turn);
+   // Without a turn identity nothing binds the request to the turn read.
+   const turn=agent.activeTurn?.turnId;
+   decision=this.quiet(agent,request.kind==='question'?'question':'permission',current=>!!turn&&current.activeTurn?.turnId===turn);
    this.remember(this.requestQuiet,key,decision);
   }
-  void decision.then(quiet=>{if(!quiet&&(!occurrence||this.journal?.isCurrent(occurrence)))this.emit(event)});
+  return decision;
  }
  private async withPreviewSlot<T>(body:()=>Promise<T>):Promise<T>{
  const lane=this.previewLane++%this.previewLanes.length;
@@ -219,6 +227,7 @@ export class OfficialClient implements OfficialOperations{
  }
  async current(agentId:string){return this.readCurrent(agentId)}
  private rememberRequests(agentId:string,agent:AgentSnapshotPayload|null){
+  if(agent&&quietCandidate(agent))for(const request of agent.pendingPermissions)void this.requestDecision(agent,request);
   if(agent?.pendingPermissions.length)this.previewAgents.set(agentId,agent);else this.previewAgents.delete(agentId);
   if(agent?.pendingPermissions.length)this.pendingTasks.set(agentId,projectTask(agent));else this.pendingTasks.delete(agentId);
  }
@@ -244,5 +253,5 @@ export class OfficialClient implements OfficialOperations{
   }
  }
  return {...this.notificationSnapshot(),hostName:(info.hostname||hostname()).slice(0,256),measuredAt:Date.now()};}finally{this.requestReads.delete(read)}}
- async close(){this.liveDirectory.stop();this.callbacks.clear();this.terminalPublished.clear();this.previewAgents.clear();this.pendingTasks.clear();this.turnStarters.clear();this.requestQuiet.clear();this.terminalReads.clear();this.requestReads.clear();this.unlisten?.();await this.subscription?.release().catch(()=>{});await this.sdk.close()}
+ async close(){this.closed=true;this.liveDirectory.stop();this.callbacks.clear();this.terminalPublished.clear();this.previewAgents.clear();this.pendingTasks.clear();this.turnStarters.clear();this.requestQuiet.clear();this.terminalReads.clear();this.requestReads.clear();this.unlisten?.();await this.subscription?.release().catch(()=>{});await this.sdk.close()}
 }

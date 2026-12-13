@@ -143,3 +143,16 @@ regression test that fails on `26f9578`:
   still match, and a request's active turn must be unchanged.
 - A pending request keeps the decision from the turn it was first seen in.
 - Turn reads share the two preview slots.
+
+The re-review of `048879e` found five more. Each has a regression test that
+fails on `048879e`:
+
+- The turn snapshot is checked before a gap, so an obsolete error is retired.
+- A request without a turn identity is not bound to a turn read and alerts.
+- Every pending request is decided when first observed, not when emitted.
+- A resolved request clears its decision; a reused ID is decided again.
+- After close, a pending decision never reads the closed journal.
+
+Not changed: request-target alias resolution predates this work; a question
+answered during its read alerts as it did before; a request keeps the
+decision of its own turn even if the Bot later goes dormant.

@@ -8,6 +8,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {WebSocketServer} from 'ws';
 import {AgentSnapshotPayloadSchema,AgentTimelineEntryPayloadSchema,SessionOutboundMessageSchema,wrapSessionMessage,type AgentSnapshotPayload} from '@getpaseo/protocol/messages';
 import {OfficialClient,type Attention} from '../src/official-client.ts';
+import {OperationJournal} from '../src/journal.ts';
 
 const base=Date.now();
 const iso=(offset:number)=>new Date(base+offset).toISOString();
@@ -17,46 +18,23 @@ function snapshot(id:string,fields:Record<string,unknown>={}):AgentSnapshotPaylo
   currentModeId:null,availableModes:[],pendingPermissions:[],persistence:null,title:id,labels:{},...fields});
 }
 const finished=(id:string,labels:Record<string,string>,fields:Record<string,unknown>={})=>snapshot(id,{labels,requiresAttention:true,attentionReason:'finished',attentionTimestamp:iso(-10),activeTurn:null,...fields});
-const asking=(id:string,labels:Record<string,string>)=>snapshot(id,{labels,status:'running',activeTurn:{turnId:'t2',startedAt:iso(-60_000)},
- pendingPermissions:[{id:'request-'+id,provider:'claude',name:'AskUserQuestion',kind:'question',input:{questions:[{question:'Which color?',options:[{label:'Red'},{label:'Blue'}]}]}}]});
+const question=(id:string)=>({id,provider:'claude',name:'AskUserQuestion',kind:'question',input:{questions:[{question:'Which color?',options:[{label:'Red'},{label:'Blue'}]}]}});
+const asking=(id:string,labels:Record<string,string>,turnId:string|null='t2',ids=['request-'+id])=>snapshot(id,{labels,status:'running',activeTurn:turnId?{turnId,startedAt:iso(-60_000)}:null,
+ pendingPermissions:ids.map(question)});
 
 const entry=(seq:number,turnId:string,item:Record<string,unknown>)=>AgentTimelineEntryPayloadSchema.parse({provider:'claude',turnId,item,timestamp:iso(-1000+seq),seqStart:seq,seqEnd:seq,sourceSeqRanges:[{startSeq:seq,endSeq:seq}],collapsed:[]});
 const userTurn=[entry(1,'t1',{type:'user_message',text:'synthetic'}),entry(2,'t1',{type:'assistant_message',text:'done'})];
 const agentTurn=(sender:string)=>[entry(3,'t2',{type:'tool_call',name:'agent_message',callId:'c3',status:'completed',detail:{type:'unknown',input:null,output:null},error:null,
  agentMessage:{event:'message',text:'synthetic',sender:{id:sender,title:'Synthetic Bot'}}}),entry(4,'t2',{type:'assistant_message',text:'done'})];
-
-const bot=snapshot('synthetic-bot',{labels:{'moremote.bot':'1'}});
-const parent=snapshot('synthetic-parent',{workspaceId:'w1'});
-const agents=new Map<string,AgentSnapshotPayload>();
-const timelines=new Map<string,ReturnType<typeof entry>[]>();
-function add(agent:AgentSnapshotPayload,timeline=userTurn){agents.set(agent.id,agent);timelines.set(agent.id,timeline)}
-add(bot);add(parent);
-add(finished('managed-by-bot',{'moremote.supervisor':bot.id}),[...userTurn,...agentTurn(bot.id)]);
-add(finished('managed-by-user',{'moremote.supervisor':bot.id}),[...agentTurn(bot.id),...userTurn.map(row=>({...row,seqStart:row.seqStart+4,seqEnd:row.seqEnd+4,turnId:'t3'}))]);
-add(finished('plain',{}),[...userTurn,...agentTurn(bot.id)]);
-add(finished('hidden-child',{'paseo.parent-agent-id':parent.id},{workspaceId:'w1'}));
-add(finished('bot-wake-finished',{'moremote.bot':'1'}),[...userTurn,...agentTurn('bot-wake-finished')]);
-add(asking('managed-question',{'moremote.supervisor':bot.id}),[...userTurn,...agentTurn(bot.id)]);
-add(asking('bot-wake-question',{'moremote.bot':'1'}),[...userTurn,...agentTurn('bot-wake-question')]);
 const ownerTurn=(turnId:string,from:number)=>userTurn.map(row=>({...row,seqStart:row.seqStart+from,seqEnd:row.seqEnd+from,turnId}));
-// The daemon resolves titles too: a missing supervisor ID can match another live Bot's title.
-const aliases=new Map([['synthetic-gone-bot',snapshot('synthetic-other-bot',{labels:{'moremote.bot':'1'},title:'synthetic-gone-bot'})]]);
-add(finished('managed-by-gone',{'moremote.supervisor':'synthetic-gone-bot'}),[...userTurn,...agentTurn('synthetic-gone-bot')]);
-// The owner answers before the turn read; a newer snapshot clears the alert meanwhile.
-add(finished('cleared-later',{'moremote.supervisor':bot.id}),[...agentTurn(bot.id),...ownerTurn('t3',4)]);
-// The owner starts a new turn between the completion and the turn read.
-add(finished('switched-turn',{'moremote.supervisor':bot.id}),[...userTurn,...agentTurn(bot.id)]);
+const bot=snapshot('synthetic-bot',{labels:{'moremote.bot':'1'}});
+const managedBy={'moremote.supervisor':bot.id};
 
-test('real SDK wire: hidden children and Bot-driven turns stay silent; everything else alerts',{timeout:30000},async t=>{
- const dir=await mkdtemp(join(tmpdir(),'moremote-quiet-'));
+type Timeline=ReturnType<typeof entry>[];
+/** A synthetic daemon. Turn reads (whole-turn pages) run their hook first and may report a gap. */
+async function daemon(agents:Map<string,AgentSnapshotPayload>,timelines:Map<string,Timeline>,options:{aliases?:Map<string,AgentSnapshotPayload>;beforeTurnRead?:Map<string,()=>Promise<void>>;gaps?:Set<string>}={}){
  const server=new WebSocketServer({host:'127.0.0.1',port:0});
- const timelineRequests:any[]=[];
- let inflight=0,maxInflight=0;
- const beforeTurnRead=new Map<string,()=>Promise<void>>([
-  ['cleared-later',async()=>{agents.set('cleared-later',snapshot('cleared-later',{labels:{'moremote.supervisor':bot.id}}));await official.current('cleared-later')}],
-  ['switched-turn',async()=>{agents.set('switched-turn',snapshot('switched-turn',{labels:{'moremote.supervisor':bot.id},status:'running',activeTurn:{turnId:'t3',startedAt:iso(0)}}));
-   timelines.set('switched-turn',[...timelines.get('switched-turn')!,...ownerTurn('t3',4)])}],
- ]);
+ const state={timelineRequests:[] as any[],inflight:0,maxInflight:0};
  server.on('connection',socket=>{
   const reply=(message:unknown)=>socket.send(JSON.stringify(wrapSessionMessage(SessionOutboundMessageSchema.parse(message))));
   socket.on('message',data=>{
@@ -66,14 +44,15 @@ test('real SDK wire: hidden children and Bot-driven turns stay silent; everythin
    else if(frame.type==='session'){
     const m=frame.message;
     if(m.type==='session.events.set_subscription.request')reply({type:'session.events.set_subscription.response',payload:{requestId:m.requestId,subscriptionId:'synthetic-subscription'}});
-    else if(m.type==='fetch_agent_request')reply({type:'fetch_agent_response',payload:{requestId:m.requestId,agent:agents.get(m.agentId)??aliases.get(m.agentId)??null,project:null,error:null}});
+    else if(m.type==='fetch_agent_request')reply({type:'fetch_agent_response',payload:{requestId:m.requestId,agent:agents.get(m.agentId)??options.aliases?.get(m.agentId)??null,project:null,error:null}});
     else if(m.type==='fetch_agent_timeline_request')void (async()=>{
-     timelineRequests.push(m);maxInflight=Math.max(maxInflight,++inflight);
+     state.timelineRequests.push(m);state.maxInflight=Math.max(state.maxInflight,++state.inflight);
      await sleep(40);
-     if(m.wholeTurns)await beforeTurnRead.get(m.agentId)?.();
-     inflight--;
+     if(m.wholeTurns)await options.beforeTurnRead?.get(m.agentId)?.();
+     state.inflight--;
      const entries=timelines.get(m.agentId)??[];
-     reply({type:'fetch_agent_timeline_response',payload:{requestId:m.requestId,agentId:m.agentId,agent:agents.get(m.agentId)??null,direction:'tail',projection:'canonical',epoch:'synthetic-epoch',reset:false,staleCursor:false,gap:false,
+     if(socket.readyState!==socket.OPEN)return;
+     reply({type:'fetch_agent_timeline_response',payload:{requestId:m.requestId,agentId:m.agentId,agent:agents.get(m.agentId)??null,direction:'tail',projection:'canonical',epoch:'synthetic-epoch',reset:false,staleCursor:false,gap:m.wholeTurns===true&&options.gaps?.has(m.agentId)===true,
       window:{minSeq:1,maxSeq:entries.length,nextSeq:entries.length+1},startCursor:null,endCursor:null,hasOlder:false,hasNewer:false,entries,error:null}});
     })();
     else if(m.type==='subscription.release.request')reply({type:'subscription.release.response',payload:{requestId:m.requestId,subscriptionId:m.subscriptionId}});
@@ -82,28 +61,104 @@ test('real SDK wire: hidden children and Bot-driven turns stay silent; everythin
  });
  await once(server,'listening');
  const address=server.address();assert.ok(address&&typeof address!=='string');
- const official=new OfficialClient({version:1,clientId:'moremote-cli-quiet-test',target:'tcp://127.0.0.1:'+address.port+'?password=synthetic-wire',paseoHome:dir,allowLoopbackHttp:true,cloudEnabled:false,pairs:[]});
- t.after(async()=>{for(const socket of server.clients)socket.terminate();await new Promise(resolve=>server.close(resolve));await official.sdk.close().catch(()=>{});await rm(dir,{recursive:true,force:true})});
- const alerts:Attention[]=[];official.onAttention(event=>alerts.push(event));
- await official.connect();
  const send=(message:unknown)=>{for(const socket of server.clients)socket.send(JSON.stringify(wrapSessionMessage(SessionOutboundMessageSchema.parse(message))))};
- for(const id of ['managed-by-bot','managed-by-user','plain','hidden-child','bot-wake-finished','managed-by-gone','cleared-later','switched-turn'])
-  send({type:'agent_attention_required',payload:{subscriptionId:'synthetic-subscription',agentId:id,reason:'finished',timestamp:iso(0),shouldNotify:false}});
- for(const id of ['managed-question','bot-wake-question'])
-  send({type:'agent_permission_request',payload:{subscriptionId:'synthetic-subscription',agentId:id,request:agents.get(id)!.pendingPermissions[0]}});
- for(let i=0;i<40&&alerts.length<4;i++)await sleep(100);
+ const close=async()=>{for(const socket of server.clients)socket.terminate();await new Promise(resolve=>server.close(resolve))};
+ return {port:address.port,send,close,state};
+}
+const subscriptionId='synthetic-subscription';
+const finishedEvent=(agentId:string,reason='finished')=>({type:'agent_attention_required',payload:{subscriptionId,agentId,reason,timestamp:iso(0),shouldNotify:false}});
+const requestEvent=(agent:AgentSnapshotPayload,index=0)=>({type:'agent_permission_request',payload:{subscriptionId,agentId:agent.id,request:agent.pendingPermissions[index]}});
+const config=(dir:string,port:number)=>({version:1 as const,clientId:'moremote-cli-quiet-test',target:'tcp://127.0.0.1:'+port+'?password=synthetic-wire',paseoHome:dir,allowLoopbackHttp:true,cloudEnabled:false,pairs:[]});
+
+test('real SDK wire: hidden children and Bot-driven turns stay silent; everything else alerts',{timeout:30000},async t=>{
+ const agents=new Map<string,AgentSnapshotPayload>(),timelines=new Map<string,Timeline>();
+ const add=(agent:AgentSnapshotPayload,timeline=userTurn)=>{agents.set(agent.id,agent);timelines.set(agent.id,timeline)};
+ const parent=snapshot('synthetic-parent',{workspaceId:'w1'});
+ add(bot);add(parent);
+ add(finished('managed-by-bot',managedBy),[...userTurn,...agentTurn(bot.id)]);
+ add(finished('managed-by-user',managedBy),[...agentTurn(bot.id),...ownerTurn('t3',4)]);
+ add(finished('plain',{}),[...userTurn,...agentTurn(bot.id)]);
+ add(finished('hidden-child',{'paseo.parent-agent-id':parent.id},{workspaceId:'w1'}));
+ add(finished('bot-wake-finished',{'moremote.bot':'1'}),[...userTurn,...agentTurn('bot-wake-finished')]);
+ add(asking('managed-question',managedBy),[...userTurn,...agentTurn(bot.id)]);
+ add(asking('bot-wake-question',{'moremote.bot':'1'}),[...userTurn,...agentTurn('bot-wake-question')]);
+ // The daemon resolves titles too: a missing supervisor ID can match another live Bot's title.
+ const aliases=new Map([['synthetic-gone-bot',snapshot('synthetic-other-bot',{labels:{'moremote.bot':'1'},title:'synthetic-gone-bot'})]]);
+ add(finished('managed-by-gone',{'moremote.supervisor':'synthetic-gone-bot'}),[...userTurn,...agentTurn('synthetic-gone-bot')]);
+ // The owner answers before the turn read; a newer snapshot clears the alert meanwhile.
+ add(finished('cleared-later',managedBy),[...agentTurn(bot.id),...ownerTurn('t3',4)]);
+ // The owner starts a new turn between the completion and the turn read.
+ add(finished('switched-turn',managedBy),[...userTurn,...agentTurn(bot.id)]);
+ // The same, for an error whose turn page reports a gap.
+ add(snapshot('gap-error',{labels:managedBy,status:'error',requiresAttention:true,attentionReason:'error',attentionTimestamp:iso(-10),activeTurn:null}),[...userTurn,...agentTurn(bot.id)]);
+ // No turn identity binds this request to the turn read.
+ add(asking('managed-no-turn',managedBy,null),[...userTurn,...agentTurn(bot.id)]);
+ // Two Bot questions arrive together; the second event supersedes the first read.
+ add(asking('two-questions',managedBy,'t2',['request-a','request-b']),[...userTurn,...agentTurn(bot.id)]);
+ const startOwnerTurn=(id:string)=>{const old=agents.get(id)!;
+  agents.set(id,snapshot(id,{labels:old.labels,status:'running',activeTurn:{turnId:'t3',startedAt:iso(0)},pendingPermissions:old.pendingPermissions}));
+  timelines.set(id,[...timelines.get(id)!,...ownerTurn('t3',4)])};
+ const beforeTurnRead=new Map<string,()=>Promise<void>>([
+  ['cleared-later',async()=>{agents.set('cleared-later',snapshot('cleared-later',{labels:managedBy}));await official.current('cleared-later')}],
+  ['switched-turn',async()=>startOwnerTurn('switched-turn')],
+  ['gap-error',async()=>startOwnerTurn('gap-error')],
+ ]);
+ const dir=await mkdtemp(join(tmpdir(),'moremote-quiet-'));
+ const server=await daemon(agents,timelines,{aliases,beforeTurnRead,gaps:new Set(['gap-error'])});
+ const official=new OfficialClient(config(dir,server.port));
+ t.after(async()=>{await server.close();await official.sdk.close().catch(()=>{});await rm(dir,{recursive:true,force:true})});
+ const alerts:Attention[]=[];official.onAttention(event=>alerts.push(event));
+ const alertsFor=(id:string)=>alerts.filter(alert=>alert.agentId===id).length;
+ await official.connect();
+ for(const id of ['managed-by-bot','managed-by-user','plain','hidden-child','bot-wake-finished','managed-by-gone','cleared-later','switched-turn'])server.send(finishedEvent(id));
+ server.send(finishedEvent('gap-error','error'));
+ for(const id of ['managed-question','bot-wake-question','managed-no-turn'])server.send(requestEvent(agents.get(id)!));
+ server.send(requestEvent(agents.get('two-questions')!,0));server.send(requestEvent(agents.get('two-questions')!,1));
+ for(let i=0;i<40&&alerts.length<5;i++)await sleep(100);
  await sleep(800);
  assert.deepEqual(alerts.map(alert=>alert.agentId+':'+alert.kind).sort(),
-  ['bot-wake-question:question','managed-by-gone:finished','managed-by-user:finished','plain:finished'],
-  'only user-started turns, the unlabelled conversation, a Bot that is not the exact supervisor and the Bot escalation alert');
- assert.ok(maxInflight<=2,'turn reads share the two preview slots: '+maxInflight);
- // The owner starts a turn while the Bot's question is still pending; it stays the Bot's.
- const question=agents.get('managed-question')!;
- agents.set('managed-question',snapshot('managed-question',{labels:question.labels,status:'running',activeTurn:{turnId:'t3',startedAt:iso(0)},pendingPermissions:question.pendingPermissions}));
- timelines.set('managed-question',[...timelines.get('managed-question')!,...ownerTurn('t3',4)]);
- send({type:'agent_permission_request',payload:{subscriptionId:'synthetic-subscription',agentId:'managed-question',request:question.pendingPermissions[0]}});
+  ['bot-wake-question:question','managed-by-gone:finished','managed-by-user:finished','managed-no-turn:question','plain:finished'],
+  'only user-started or unbound turns, the unlabelled conversation, a Bot that is not the exact supervisor and the Bot escalation alert');
+ assert.ok(server.state.maxInflight<=2,'turn reads share the two preview slots: '+server.state.maxInflight);
+ assert.ok(server.state.timelineRequests.some(m=>m.wholeTurns===true&&m.limit===1&&m.projection==='canonical'),'reads one whole turn when the daemon pages by turn');
+ assert.ok(!server.state.timelineRequests.some(m=>m.agentId==='plain'&&m.wholeTurns),'an unlabelled conversation pays no turn read');
+
+ // The owner starts a turn while Bot questions are still pending; they stay the Bot's.
+ for(const id of ['managed-question','two-questions'])startOwnerTurn(id);
+ server.send(requestEvent(agents.get('managed-question')!));
+ server.send({type:'agent_attention_required',payload:{subscriptionId,agentId:'two-questions',reason:'permission',timestamp:iso(0),shouldNotify:false}});
  await sleep(600);
- assert.ok(!alerts.some(alert=>alert.agentId==='managed-question'),'a pending request keeps the turn it was first seen in');
- assert.ok(timelineRequests.some(m=>m.wholeTurns===true&&m.limit===1&&m.projection==='canonical'),'reads one whole turn when the daemon pages by turn');
- assert.ok(!timelineRequests.some(m=>m.agentId==='plain'&&m.wholeTurns),'an unlabelled conversation pays no turn read');
+ assert.equal(alertsFor('managed-question'),0,'a pending request keeps the turn it was first seen in');
+ assert.equal(alertsFor('two-questions'),0,'every pending request is decided when first observed');
+
+ // A resolved request ID that reappears in the owner's turn is a new request.
+ const reused=agents.get('managed-question')!;
+ server.send({type:'agent_permission_resolved',payload:{subscriptionId,agentId:reused.id,requestId:reused.pendingPermissions[0].id,resolution:{behavior:'deny',message:'synthetic'}}});
+ await sleep(100);
+ server.send(requestEvent(reused));
+ await sleep(600);
+ assert.equal(alertsFor('managed-question'),1,'the reused request is decided again');
+});
+
+test('closing while a quiet decision is pending never touches the closed journal',{timeout:30000},async t=>{
+ const agents=new Map<string,AgentSnapshotPayload>(),timelines=new Map<string,Timeline>();
+ const managed=asking('closing-question',managedBy);
+ agents.set(bot.id,bot);agents.set(managed.id,managed);timelines.set(managed.id,[...userTurn,...ownerTurn('t2',2)]);
+ const reading=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+ const dir=await mkdtemp(join(tmpdir(),'moremote-quiet-close-'));
+ const server=await daemon(agents,timelines,{beforeTurnRead:new Map([[managed.id,async()=>{reading.resolve();await release.promise}]])});
+ const journal=new OperationJournal(join(dir,'journal.sqlite'));
+ const official=new OfficialClient(config(dir,server.port),journal);
+ const failures:unknown[]=[];const record=(error:unknown)=>failures.push(error);
+ process.on('unhandledRejection',record);
+ t.after(async()=>{process.off('unhandledRejection',record);release.resolve();await server.close();await rm(dir,{recursive:true,force:true})});
+ const alerts:Attention[]=[];official.onAttention(event=>alerts.push(event));
+ await official.connect();
+ server.send(requestEvent(managed));
+ await reading.promise;
+ await official.close();journal.close();
+ release.resolve();
+ await sleep(300);
+ assert.deepEqual(failures,[]);
+ assert.deepEqual(alerts,[]);
 });
