@@ -9,6 +9,8 @@ import type {OperationJournal} from './journal.js';
 import {CONFIG_BYTES,assertStateRoot,assertStateResource,inspectResource,readPrivateText,createPrivateFile,writePrivateAtomic} from './resources.js';
 import {validateEnrollmentRecords,requestFingerprint,type EnrollmentRecord} from './enrollment-protocol.js';
 export interface Pair{pairId:string;rootKey:string;hostToken:string;apiOrigin?:string;enrollmentToken?:string;expiresAt?:number;active:boolean;claimId?:string;phoneTokenHash?:string;activationProof?:unknown;daemonServerId?:string;revokedAt?:number;relayRetiredAt?:number;automaticClientId?:string;automaticRequestId?:string}
+/** Paseo's own home rule: only `~` and a leading `~/` mean the home directory; the rest resolves against the working directory. */
+export function paseoHomePath(raw:string){return resolve(raw==='~'?homedir():raw.startsWith('~/')?join(homedir(),raw.slice(2)):raw)}
 export type PaseoStartupMode = 'companion' | 'external';
 export interface Config{version:1;paseoStartup?:PaseoStartupMode;clientId:string;target?:string;paseoHome:string;apiOrigin?:string;allowLoopbackHttp:boolean;cloudEnabled:boolean;daemonServerId?:string;pairs:Pair[];localEnrollment?:{home:string};enrollmentRequests?:EnrollmentRecord[]}
 export function parsePaseoStartup(value: unknown): PaseoStartupMode {
@@ -32,7 +34,7 @@ export async function assertOwnedDirectory(dir:string){inspectResource(dir,'dire
 export async function privateDirectory(dir:string){await mkdir(dir,{recursive:true,mode:0o700});inspectResource(dir,'directory');const names=await readdir(dir);if(!names.includes(ownerFile)){if(names.length)throw Error('FOREIGN_DATA_DIRECTORY');createPrivateFile(join(dir,ownerFile),ownerText)}await assertOwnedDirectory(dir)}
 export async function atomicJson(path:string,value:unknown){writePrivateAtomic(path,value)}
 export async function loadConfig(dir:string):Promise<Config>{
- let raw:string;try{assertStateRoot(dir);raw=readPrivateText(join(dir,'config.json'),CONFIG_BYTES).text}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;return {version:1,clientId:'moremote-cli-'+randomUUID(),paseoHome:process.env.PASEO_HOME||join(homedir(),'.paseo'),allowLoopbackHttp:false,cloudEnabled:false,pairs:[]}}
+ let raw:string;try{assertStateRoot(dir);raw=readPrivateText(join(dir,'config.json'),CONFIG_BYTES).text}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;return {version:1,clientId:'moremote-cli-'+randomUUID(),paseoHome:paseoHomePath(process.env.PASEO_HOME||'~/.paseo'),allowLoopbackHttp:false,cloudEnabled:false,pairs:[]}}
  if(Buffer.byteLength(raw)>CONFIG_BYTES)throw Error('CONFIG_LIMIT');const c=JSON.parse(raw) as Config;
  if(c.version!==1||typeof c.clientId!=='string'||!c.clientId.startsWith('moremote-cli-')||c.clientId.length>256||typeof c.paseoHome!=='string'||!c.paseoHome||c.paseoHome.length>4096||c.target!==undefined&&(typeof c.target!=='string'||!c.target||c.target.length>16384)||!Array.isArray(c.pairs)||c.pairs.length>16||typeof c.cloudEnabled!=='boolean'||typeof c.allowLoopbackHttp!=='boolean')throw Error('INVALID_CONFIG');
  if(c.paseoStartup!==undefined)parsePaseoStartup(c.paseoStartup);

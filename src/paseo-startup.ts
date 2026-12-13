@@ -8,6 +8,38 @@ import { paseoStartup, type Config } from './config.js';
 export interface PaseoLauncher {
   command: string;
   argsPrefix: string[];
+  /** Extra environment the launcher needs (the desktop app's runner runs Electron as Node). */
+  env?: Record<string, string>;
+}
+
+const DESKTOP_TRAMPOLINE = /^@echo off\r?\nset "BUNDLED_CLI=([^"\r\n]+[\\/]resources[\\/]bin[\\/]paseo\.cmd)"\r?\n/i;
+
+/**
+ * Paseo Desktop on Windows: `<dir>\paseo.cmd` is either the app's own `resources\bin\paseo.cmd`
+ * or the `~\.local\bin` trampoline the app writes to call it. Both end in the app's Electron
+ * running its CLI as Node, which is started here directly: no cmd.exe, no console window, and
+ * no arbitrary `.cmd` is ever run.
+ */
+function desktopLauncher(dir: string): PaseoLauncher | null {
+  const cmd = join(dir, 'paseo.cmd');
+  let shim = cmd;
+  try {
+    const text = readFileSync(cmd, 'utf8');
+    if (text.length > 4096) return null;
+    shim = DESKTOP_TRAMPOLINE.exec(text)?.[1] ?? cmd;
+  } catch {
+    return null;
+  }
+  const resources = dirname(dirname(shim));
+  if (!/^resources$/i.test(resources.split(/[\\/]/).at(-1) ?? '')) return null;
+  const exe = join(resources, '..', 'Paseo.exe');
+  const runner = join(resources, 'app.asar.unpacked', 'dist', 'daemon', 'node-entrypoint-runner.js');
+  if (!isExecutableFile(exe) || !isRegularFile(runner)) return null;
+  return {
+    command: resolve(exe),
+    argsPrefix: ['--disable-warning=DEP0040', runner, 'node-script', join(resources, 'app.asar', 'node_modules', '@getpaseo', 'cli', 'dist', 'index.js')],
+    env: { ELECTRON_RUN_AS_NODE: '1', PASEO_NODE_ENV: 'production', PASEO_CLI: shim },
+  };
 }
 
 export interface PaseoStartResult {
@@ -120,6 +152,14 @@ function resolveOfficialJsEntry(candidate: string): string | null {
   }
 }
 
+function isRegularFile(candidate: string): boolean {
+  try {
+    return lstatSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function isExecutableFile(candidate: string): boolean {
   try {
     const stat = lstatSync(candidate);
@@ -199,6 +239,7 @@ export function resolvePaseoLauncher(
 
   if (platform === 'win32') {
     pushDir(join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'npm'));
+    pushDir(join(home, '.local', 'bin'));
   } else {
     pushDir(join(home, '.npm-global', 'bin'));
     pushDir(join(home, '.local', 'bin'));
@@ -218,6 +259,8 @@ export function resolvePaseoLauncher(
       }
       const exe = join(dir, 'paseo.exe');
       if (isExecutableFile(exe)) return { command: exe, argsPrefix: [] };
+      const desktop = desktopLauncher(dir);
+      if (desktop) return desktop;
     } else {
       const bin = join(dir, 'paseo');
       if (isExecutableFile(bin)) {
@@ -283,7 +326,7 @@ export async function spawnPaseoStart(
   const nodeBin = dirname(execPath);
   const pathParts = (env.PATH ?? '').split(delimiter).filter(Boolean);
   const nextPath = pathParts.includes(nodeBin) ? env.PATH : [nodeBin, ...pathParts].join(delimiter);
-  const childEnv: NodeJS.ProcessEnv = { ...env, PATH: nextPath, PASEO_HOME: paseoHome };
+  const childEnv: NodeJS.ProcessEnv = { ...env, ...launcher.env, PATH: nextPath, PASEO_HOME: paseoHome };
   const baseArgs = [...launcher.argsPrefix, 'daemon', 'start', '--home', paseoHome, '--timeout', START_TIMEOUT_SECONDS];
 
   let command = launcher.command;

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Quiet turns a live MoRemote Bot on another host started in a conversation it manages here. The Bot is confirmed through this host's own Paseo link to that host, and the turn must name that host as its sender's. Without such a link, or when the host does not answer, the alert is delivered as before.
+- Start Paseo on Windows machines that have only Paseo Desktop: its `paseo.cmd` launcher (or the app's own shim) now leads to the app's runner, started directly with no console window.
+- Read `PASEO_HOME` exactly as Paseo does: only `~` and a leading `~/` mean the home directory.
+- Check every child process call, launchers in `bin/` included, for a hidden window on Windows.
+
 ## 0.1.17 — 2026-12-13
 
 - Skip notifications for child conversations hidden from the sidebar. Skip completion, error, question and permission alerts for turns a live MoRemote Bot started in a conversation it manages, and completion and error alerts for a Bot's own wake turns. Turns the owner starts alert as before. Failed reads, missing labels and older Paseo daemons keep alerting.

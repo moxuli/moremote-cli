@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { hostname } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
 import { createHostClient, parseHostTarget } from '@getpaseo/client/node';
-import type { DaemonClient } from '@getpaseo/client/internal/daemon-client';
+import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
+import { createHostChannelTransport } from '@getpaseo/client/internal/hosts';
 import { normalizeLoopbackToLocalhost, parseConnectionUri } from '@getpaseo/protocol/daemon-endpoints';
 import type { ServerInfoStatusPayload,AgentSnapshotPayload } from '@getpaseo/protocol/messages';
 import type { Config,Pair } from './config.js';
@@ -96,7 +97,25 @@ export class OfficialClient implements OfficialOperations{
    // The daemon also resolves titles and prefixes; only the exact agent is evidence.
    agent:async agentId=>{const found=(await this.sdk.fetchAgent({agentId,timeout:15000}))?.agent;return found?.id===agentId?found:null},
    turnStarter:target=>this.readTurnStarter(target,accept),
+   linkedAgent:(serverId,agentId)=>this.readLinkedAgent(serverId,agentId),
   });
+ }
+ /** One agent on a linked host, through this daemon's route to it; the route closes after the read. */
+ private async readLinkedAgent(serverId:string,agentId:string){
+  this.sdk.requireConnectedHosts();
+  const scopeId=randomUUID();
+  let timer:NodeJS.Timeout|undefined;
+  const routeId=await Promise.race([
+   this.sdk.openHostRoute(serverId,scopeId),
+   new Promise<never>((_,reject)=>{timer=setTimeout(()=>{this.sdk.cancelHostRoute(scopeId);reject(Error('LINKED_HOST_TIMEOUT'))},5000)}),
+  ]).finally(()=>clearTimeout(timer));
+  const routed=new DaemonClient({url:'ws://routed-host/ws',clientId:scopeId,transportFactory:createHostChannelTransport(this.sdk,serverId,scopeId,routeId),
+   reconnect:{enabled:false},connectTimeoutMs:5000,logger:{debug(){},info(){},warn(){},error(){}}});
+  try{
+   await routed.connect();
+   const found=(await routed.fetchAgent({agentId,timeout:5000}))?.agent;
+   return found?.id===agentId?found:null;
+  }finally{await routed.close().catch(()=>{})}
  }
  /** One bounded canonical tail in a preview slot; a whole turn when the daemon pages by turn. */
  private async readTurnStarter(agent:AgentSnapshotPayload,accept:(current:AgentSnapshotPayload)=>boolean){

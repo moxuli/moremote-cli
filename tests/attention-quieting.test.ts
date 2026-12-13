@@ -116,3 +116,25 @@ test('an item page may have cut the turn; a whole-turn page starts at it',()=>{
  assert.deepEqual(turnStarterFrom(page,{wholeTurn:false,hasOlder:false}),{turnId:'t3',by:'user'});
  assert.deepEqual(turnStarterFrom([fromAgent('t3','synthetic-bot'),work('t3')],{wholeTurn:true,hasOlder:true}),{turnId:'t3',by:'agent',senderId:'synthetic-bot'});
 });
+
+test('a Bot on a linked host quiets only through the link, and only for turns from that host',async()=>{
+ const far=agent('synthetic-bot',{labels:{'moremote.bot':'1'}});
+ const remoteManaged=agent('synthetic-managed',{labels:{'moremote.supervisor':'synthetic-bot','moremote.supervisor-server':'srv_far'}});
+ const fromFar:TurnStarter={turnId:'t1',by:'agent',senderId:'synthetic-bot',senderServerId:'srv_far'};
+ const linked=(found:AgentSnapshotPayload|null|Error)=>({...reads([],fromFar),
+  async linkedAgent(serverId:string,id:string){if(found instanceof Error)throw found;return serverId==='srv_far'&&found?.id===id?found:null}});
+ for(const kind of kinds){
+  assert.equal(await shouldQuiet(remoteManaged,kind,linked(far),now),true,kind);
+  assert.equal(await shouldQuiet(remoteManaged,kind,reads([far],fromFar),now),false,'no link to read through');
+  assert.equal(await shouldQuiet(remoteManaged,kind,linked(Error('LINKED_HOST_TIMEOUT')),now),false,'the linked host did not answer');
+  assert.equal(await shouldQuiet(remoteManaged,kind,linked(null),now),false,'the Bot is not on that host');
+  assert.equal(await shouldQuiet(remoteManaged,kind,{...linked(far),async turnStarter(){return byBot}},now),false,'the turn names no host');
+  const dormant=agent('synthetic-bot',{labels:{'moremote.bot':'1'},lastUserMessageAt:'2025-12-31T00:00:00Z'});
+  assert.equal(await shouldQuiet(remoteManaged,kind,linked(dormant),now),false,'a dormant Bot does not quiet');
+ }
+});
+
+test('the turn starter keeps the sender host the daemon recorded',()=>{
+ const entries=[{turnId:'t1',item:{type:'tool_call',agentMessage:{sender:{id:'synthetic-bot',serverId:'srv_far'}}}}];
+ assert.deepEqual(turnStarterFrom(entries,{wholeTurn:true,hasOlder:false}),{turnId:'t1',by:'agent',senderId:'synthetic-bot',senderServerId:'srv_far'});
+});

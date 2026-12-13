@@ -176,6 +176,41 @@ test('resolvePaseoLauncher searches PATH, node sibling bin, .npmrc prefix, and a
   }
 });
 
+test('Paseo Desktop on Windows: the ~/.local/bin trampoline and the bundled shim start the app runner directly', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mrw-desktop-'));
+  try {
+    const app = join(root, 'Programs', 'Paseo');
+    const resources = join(app, 'resources');
+    const shimDir = join(resources, 'bin');
+    const runner = join(resources, 'app.asar.unpacked', 'dist', 'daemon', 'node-entrypoint-runner.js');
+    await mkdir(shimDir, { recursive: true });
+    await mkdir(join(runner, '..'), { recursive: true });
+    await writeFile(join(app, 'Paseo.exe'), '');
+    if (process.platform !== 'win32') await chmod(join(app, 'Paseo.exe'), 0o755);
+    await writeFile(runner, '');
+    const shim = join(shimDir, 'paseo.cmd');
+    await writeFile(shim, '@echo off\r\nsetlocal\r\n');
+    const home = join(root, 'home');
+    const localBin = join(home, '.local', 'bin');
+    await mkdir(localBin, { recursive: true });
+    await writeFile(join(localBin, 'paseo.cmd'), ['@echo off', `set "BUNDLED_CLI=${shim}"`, 'if not exist "%BUNDLED_CLI%" (', '  exit /b 1', ')',
+      'call "%BUNDLED_CLI%" %*', 'exit /b %errorlevel%'].join('\r\n'));
+    const expected = {
+      command: join(app, 'Paseo.exe'),
+      argsPrefix: ['--disable-warning=DEP0040', runner, 'node-script', join(resources, 'app.asar', 'node_modules', '@getpaseo', 'cli', 'dist', 'index.js')],
+      env: { ELECTRON_RUN_AS_NODE: '1', PASEO_NODE_ENV: 'production', PASEO_CLI: shim },
+    };
+    // Found with an empty PATH: the desktop app's own trampoline directory is always searched.
+    assert.deepEqual(resolvePaseoLauncher({ PATH: '' }, 'win32', join(root, 'node.exe'), home), expected);
+    assert.deepEqual(resolvePaseoLauncher({ PATH: shimDir }, 'win32', join(root, 'node.exe'), join(root, 'empty-home')), expected);
+    // A trampoline pointing anywhere but an app's resources\bin is never run.
+    await writeFile(join(localBin, 'paseo.cmd'), `@echo off\r\nset "BUNDLED_CLI=${join(root, 'evil.cmd')}"\r\n`);
+    assert.equal(resolvePaseoLauncher({ PATH: '' }, 'win32', join(root, 'node.exe'), home), null);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('spawnPaseoStart passes special characters safely without shell parsing and isolates systemd scope when INVOCATION_ID is set', { skip: process.platform === 'win32' }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'mrw-spawn-'));
   try {

@@ -4,15 +4,20 @@ import type {AgentSnapshotPayload} from '@getpaseo/protocol/messages';
 // MoRemote Bot handles. Only positive evidence quiets an alert; every failure alerts.
 
 export type AttentionKind='finished'|'question'|'permission'|'error';
-export type TurnStarter={turnId:string;by:'user'}|{turnId:string;by:'agent';senderId:string};
+export type TurnStarter={turnId:string;by:'user'}|{turnId:string;by:'agent';senderId:string;senderServerId?:string};
 export interface QuietReads{
  /** null when the agent is not on this host; throws when the read fails. */
  agent(agentId:string):Promise<AgentSnapshotPayload|null>;
  /** null when the turn's first entry is not in evidence. */
  turnStarter(agent:AgentSnapshotPayload):Promise<TurnStarter|null>;
+ /**
+  * An agent on a host this one links to, read through the link; null when it is not there.
+  * Throws when the host cannot be reached. Absent when this host cannot route.
+  */
+ linkedAgent?(serverId:string,agentId:string):Promise<AgentSnapshotPayload|null>;
 }
 
-const PARENT='paseo.parent-agent-id', BOT='moremote.bot', SUPERVISOR='moremote.supervisor', DORMANCY='moremote.bot-dormancy-hours';
+const PARENT='paseo.parent-agent-id', BOT='moremote.bot', SUPERVISOR='moremote.supervisor', SUPERVISOR_SERVER='moremote.supervisor-server', DORMANCY='moremote.bot-dormancy-hours';
 const DEFAULT_DORMANCY_HOURS=24;
 
 /** An empty label reads as absent, as in the app. */
@@ -48,10 +53,12 @@ export function turnStarterFrom(entries:readonly {turnId?:string;item:unknown}[]
  if(!turnId)return null;
  const index=entries.findIndex(entry=>entry.turnId?.trim()===turnId);
  if(index<0||(index===0&&window.hasOlder&&!window.wholeTurn))return null;
- const item=entries[index].item as {type?:unknown;agentMessage?:{sender?:{id?:unknown}}};
+ const item=entries[index].item as {type?:unknown;agentMessage?:{sender?:{id?:unknown;serverId?:unknown}}};
  if(item?.type==='user_message')return {turnId,by:'user'};
- const sender=item?.type==='tool_call'?item.agentMessage?.sender?.id:undefined;
- return typeof sender==='string'&&sender.trim()?{turnId,by:'agent',senderId:sender.trim()}:null;
+ const from=item?.type==='tool_call'?item.agentMessage?.sender:undefined;
+ if(typeof from?.id!=='string'||!from.id.trim())return null;
+ const server=typeof from.serverId==='string'&&from.serverId.trim()?from.serverId.trim():undefined;
+ return {turnId,by:'agent',senderId:from.id.trim(),...(server?{senderServerId:server}:{})};
 }
 
 /** Never throws: a failed read delivers the alert as before. Liveness uses the clock after each read. */
@@ -74,6 +81,14 @@ export async function shouldQuiet(agent:AgentSnapshotPayload,kind:AttentionKind,
   // A wake: the Bot's own message. Its questions are how it reaches its user.
   if(selfBot&&starter.senderId===agent.id)return kind==='finished'||kind==='error';
   if(!supervisor||supervisor===agent.id||starter.senderId!==supervisor)return false;
+  // A Bot on another host (spec 20, Across hosts): the turn must come from that host, and the
+  // Bot must be read live through this host's link to it. No link, no read: the alert stays.
+  const server=label(agent,SUPERVISOR_SERVER);
+  if(server){
+   if(starter.senderServerId!==server||!reads.linkedAgent)return false;
+   const remote=await reads.linkedAgent(server,supervisor);
+   return remote!==null&&isLiveBot(remote,clock());
+  }
   const managing=await reads.agent(supervisor);
   return managing!==null&&isLiveBot(managing,clock());
  }catch{return false}
