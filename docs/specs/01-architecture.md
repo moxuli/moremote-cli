@@ -88,6 +88,22 @@ in the phone app. The managed relay rejects retired command/control queue
 list reads. The companion retains read-only reconciliation and immutable
 receipts for work previously attempted. See the [delivery decision](../decisions/0002-event-driven-delivery.md).
 
+## Quiet attention for agent-driven work
+
+The phone is not alerted about work it would not show and work a MoRemote Bot
+handles. The [quiet attention decision](../decisions/0003-quiet-agent-driven-attention.md)
+defines these rules:
+
+- A delegated conversation alerts only when the phone lists it as a workspace
+  root.
+- A turn started by the conversation's managing live Bot does not alert.
+- A live Bot's own wake turns alert only for questions and permissions.
+
+Who started a turn comes from the turn's first timeline entry: a user message,
+or an agent message and its sender. Missing evidence never quiets an alert.
+Quieted occurrences are never queued. The wire format, relay and app are
+unchanged.
+
 ## Action semantics for legacy deliveries
 
 A command targets one paired computer, one official conversation and, for a
