@@ -4,15 +4,13 @@ The [event-driven delivery decision](decisions/0002-event-driven-delivery.md)
 records why idle queue reads were removed, why notification actions open the
 conversation, and why terminal activities can use an already verified title.
 
-## Active — quiet attention for agent-driven work
+## Public 0.1.17 — 2026-12-13 UTC
 
-On 2026-12-13 the owner approved the
-[quiet attention decision](decisions/0003-quiet-agent-driven-attention.md).
-It covers hidden child conversations, turns started by a managing MoRemote Bot,
-and Bot wake summaries. The
-[plan](plans/2026-12-13-quiet-agent-driven-attention.md) is implemented and
-committed locally with unit and wire tests; `npm run check` passes. It is not
-published. Publishing needs separate authorization.
+[Release and verification](releases/v0.1.17.md) ships the
+[quiet attention decision](decisions/0003-quiet-agent-driven-attention.md):
+hidden children, Bot-started turns in managed conversations and Bot wake
+completions no longer alert. Next: check on a physical phone with a managed
+companion on 0.1.17.
 
 ## Public 0.1.16 — 2026-12-11 UTC
 
