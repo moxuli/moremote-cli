@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.17 — 2026-12-13
 
 - Skip notifications for child conversations hidden from the sidebar. Skip completion, error, question and permission alerts for turns a live MoRemote Bot started in a conversation it manages, and completion and error alerts for a Bot's own wake turns. Turns the owner starts alert as before. Failed reads, missing labels and older Paseo daemons keep alerting.
 
