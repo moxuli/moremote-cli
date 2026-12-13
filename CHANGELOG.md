@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.18 — 2026-12-13
 
 - Quiet turns a live MoRemote Bot on another host started in a conversation it manages here. The Bot is confirmed through this host's own Paseo link to that host, and the turn must name that host as its sender's. Without such a link, or when the host does not answer, the alert is delivered as before.
 - Start Paseo on Windows machines that have only Paseo Desktop: its `paseo.cmd` launcher (or the app's own shim) now leads to the app's runner, started directly with no console window.
