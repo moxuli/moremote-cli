@@ -1,0 +1,77 @@
+import type {AgentSnapshotPayload} from '@getpaseo/protocol/messages';
+
+// Decision 0003: the phone is not alerted about work it does not list or work a
+// MoRemote Bot handles. Only positive evidence quiets an alert; every failure alerts.
+
+export type AttentionKind='finished'|'question'|'permission'|'error';
+export type TurnStarter={turnId:string;by:'user'}|{turnId:string;by:'agent';senderId:string};
+export interface QuietReads{
+ /** null when the agent is not on this host; throws when the read fails. */
+ agent(agentId:string):Promise<AgentSnapshotPayload|null>;
+ /** null when the turn's first entry is not in evidence. */
+ turnStarter(agent:AgentSnapshotPayload):Promise<TurnStarter|null>;
+}
+
+const PARENT='paseo.parent-agent-id', BOT='moremote.bot', SUPERVISOR='moremote.supervisor', DORMANCY='moremote.bot-dormancy-hours';
+const DEFAULT_DORMANCY_HOURS=24;
+
+/** An empty label reads as absent, as in the app. */
+function label(agent:AgentSnapshotPayload,key:string):string|null{
+ const value=agent.labels?.[key];
+ return typeof value==='string'&&value.trim()?value.trim():null;
+}
+function nonempty(value:string|null|undefined){return value?.trim()||null}
+
+/** Only these agents can be quieted, so ordinary conversations never pay for a read. */
+export function quietCandidate(agent:AgentSnapshotPayload){
+ return label(agent,PARENT)!==null||label(agent,SUPERVISOR)!==null||label(agent,BOT)!==null;
+}
+
+/** A Bot whose watcher still runs: labelled, not archived, its user spoke within its dormancy window. */
+export function isLiveBot(agent:AgentSnapshotPayload,now:number){
+ if(!label(agent,BOT)||agent.archivedAt)return false;
+ const hours=Number(label(agent,DORMANCY));
+ const window=(Number.isFinite(hours)&&hours>0?hours:DEFAULT_DORMANCY_HOURS)*3600_000;
+ const since=Date.parse(agent.lastUserMessageAt??agent.createdAt);
+ return Number.isFinite(since)&&now<=since+window;
+}
+
+/**
+ * The first entry of a turn: a user message, or an agent message naming its sender.
+ * An item page whose first entry belongs to the turn may have cut it, unless the page
+ * holds whole turns or has nothing older.
+ */
+export function turnStarterFrom(entries:readonly {turnId?:string;item:unknown}[],
+ window:{turnId?:string;wholeTurn:boolean;hasOlder:boolean}):TurnStarter|null{
+ const turnId=window.turnId??entries.findLast(entry=>nonempty(entry.turnId))?.turnId?.trim();
+ if(!turnId)return null;
+ const index=entries.findIndex(entry=>entry.turnId?.trim()===turnId);
+ if(index<0||(index===0&&window.hasOlder&&!window.wholeTurn))return null;
+ const item=entries[index].item as {type?:unknown;agentMessage?:{sender?:{id?:unknown}}};
+ if(item?.type==='user_message')return {turnId,by:'user'};
+ const sender=item?.type==='tool_call'?item.agentMessage?.sender?.id:undefined;
+ return typeof sender==='string'&&sender.trim()?{turnId,by:'agent',senderId:sender.trim()}:null;
+}
+
+/** Never throws: a failed read delivers the alert as before. */
+export async function shouldQuiet(agent:AgentSnapshotPayload,kind:AttentionKind,reads:QuietReads,now=Date.now()):Promise<boolean>{
+ if(!quietCandidate(agent))return false;
+ try{
+  const parentId=label(agent,PARENT);
+  if(parentId){
+   // The sidebar lists a delegated child only when both workspaces are known and differ.
+   const parent=await reads.agent(parentId);
+   const own=nonempty(agent.workspaceId), theirs=nonempty(parent?.workspaceId);
+   if(!own||!theirs||own===theirs)return true;
+  }
+  const supervisor=label(agent,SUPERVISOR), selfBot=isLiveBot(agent,now);
+  if(!selfBot&&(!supervisor||supervisor===agent.id))return false;
+  const starter=await reads.turnStarter(agent);
+  if(starter?.by!=='agent')return false;
+  // A wake: the Bot's own message. Its questions are how it reaches its user.
+  if(selfBot&&starter.senderId===agent.id)return kind==='finished'||kind==='error';
+  if(!supervisor||supervisor===agent.id||starter.senderId!==supervisor)return false;
+  const managing=await reads.agent(supervisor);
+  return managing!==null&&isLiveBot(managing,now);
+ }catch{return false}
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Skip notifications for child conversations hidden from the sidebar. Skip completion, error, question and permission alerts for turns a live MoRemote Bot started in a conversation it manages, and completion and error alerts for a Bot's own wake turns. Turns the owner starts alert as before. Failed reads, missing labels and older Paseo daemons keep alerting.
+
 ## 0.1.16 — 2026-12-12
 
 - Keep local Paseo startup at companion launch. After startup, reconnect without racing a daemon upgrade or undoing an intentional stop. Use a host service for full supervisor replacement.

@@ -9,8 +9,10 @@ conversation, and why terminal activities can use an already verified title.
 On 2026-12-13 the owner approved the
 [quiet attention decision](decisions/0003-quiet-agent-driven-attention.md).
 It covers hidden child conversations, turns started by a managing MoRemote Bot,
-and Bot wake summaries. The spec is written and waiting for owner review before
-the plan. Nothing is implemented. Publishing needs separate authorization.
+and Bot wake summaries. The
+[plan](plans/2026-12-13-quiet-agent-driven-attention.md) is implemented and
+committed locally with unit and wire tests; `npm run check` passes. It is not
+published. Publishing needs separate authorization.
 
 ## Public 0.1.16 — 2026-12-11 UTC
 

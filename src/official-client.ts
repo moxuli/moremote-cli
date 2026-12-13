@@ -18,6 +18,7 @@ import { LIMITS } from './limits.js';
 import {buildNotificationPreview,type NotificationPreview} from './notification-preview.js';
 import {LiveDirectory} from './live-directory.js';
 import {evidenceForCommand,contentDigest,type Evidence} from './evidence.js';
+import {quietCandidate,shouldQuiet,turnStarterFrom,type AttentionKind,type TurnStarter} from './attention-quieting.js';
 export interface Attention{preview?:NotificationPreview;agentId:string;requestId?:string;requestBinding?:string;occurrence?:Occurrence;kind:'finished'|'question'|'permission'|'error';timestamp:number}
 type TerminalAttention={agentId:string;kind:'finished'|'error';timestamp:number;observedOrder:number};
 type TerminalRead={event:TerminalAttention;valid:boolean;next:TerminalAttention|null};
@@ -43,6 +44,7 @@ export class OfficialClient implements OfficialOperations{
  private observationOrder=0;
  private previewAgents=new Map<string,AgentSnapshotPayload>();
  private pendingTasks=new Map<string,ReturnType<typeof projectTask>>();
+ private turnStarters=new Map<string,TurnStarter>();
  constructor(readonly config:Config,private journal?:OperationJournal,onDisplayChange?:()=>void){const target=config.target||localListen(config.paseoHome);const password=parseHostTarget(target).password||process.env.PASEO_PASSWORD;
  this.sdk=createHostClient(target,{clientId:config.clientId,clientType:'cli',appVersion:'moremote-cli/0.1.0',...(password?{password}:{localCredential:()=>readLocalCredentialForTarget(config.paseoHome,target)}),reconnect:{enabled:false},connectTimeoutMs:15000,logger:{debug(){},info(){},warn(){},error(){}}});this.liveDirectory=new LiveDirectory(this.sdk,onDisplayChange);}
  async connect(onAuthenticated?:()=>void){await this.sdk.connect();const info=this.info();if(!info||info.features?.explicitEventSubscriptions!==true){await this.sdk.close();throw Error('EXPLICIT_SUBSCRIPTIONS_REQUIRED')}if(this.config.daemonServerId&&info.serverId!==this.config.daemonServerId){await this.sdk.close();throw Error('DAEMON_IDENTITY_CHANGED')}
@@ -86,6 +88,33 @@ export class OfficialClient implements OfficialOperations{
  liveActivitySnapshot(){const agents=this.liveDirectory.snapshot();return agents?{daemonServerId:this.serverId,hostName:this.info()?.hostname||hostname(),agents,workspaces:this.liveDirectory.workspaces(),requestWorkspace:(id:string)=>this.liveDirectory.requestWorkspace(id)}:null}
  info():ServerInfoStatusPayload|null{return this.sdk.getLastServerInfoMessage()}
  private emit(event:Attention){if(Number.isSafeInteger(event.timestamp)&&event.timestamp>=0)for(const cb of this.callbacks)cb(event)}
+ // Decision 0003: hidden children and Bot-driven turns do not alert. Unlabelled agents emit at once.
+ private emitUnlessQuiet(agent:AgentSnapshotPayload|undefined,event:Attention){
+  if(!agent||!quietCandidate(agent)){this.emit(event);return}
+  void this.quiet(agent,event.kind).then(quiet=>{if(!quiet)this.emit(event)});
+ }
+ private quiet(agent:AgentSnapshotPayload,kind:AttentionKind){
+  return shouldQuiet(agent,kind,{
+   agent:async agentId=>(await this.sdk.fetchAgent({agentId,timeout:15000}))?.agent??null,
+   turnStarter:target=>this.readTurnStarter(target),
+  });
+ }
+ /** One bounded canonical read; a whole turn when the daemon pages by turn. Cached per turn. */
+ private async readTurnStarter(agent:AgentSnapshotPayload){
+  const turnId=agent.activeTurn?.turnId;
+  const cached=turnId?this.turnStarters.get(agent.id+'\n'+turnId):undefined;
+  if(cached)return cached;
+  const wholeTurn=(this.info()?.features as Record<string,unknown>|undefined)?.wholeTurnTimeline===true;
+  const timeline=await this.sdk.fetchAgentTimeline(agent.id,{direction:'tail',projection:'canonical',timeout:5000,
+   ...(wholeTurn?{wholeTurns:true,limit:1}:{limit:100})});
+  if(timeline.agentId!==agent.id||timeline.staleCursor||timeline.gap)return null;
+  const starter=turnStarterFrom(timeline.entries,{turnId,wholeTurn,hasOlder:timeline.hasOlder===true});
+  if(starter){
+   if(this.turnStarters.size>=LIMITS.attention)this.turnStarters.delete(this.turnStarters.keys().next().value!);
+   this.turnStarters.set(agent.id+'\n'+starter.turnId,starter);
+  }
+  return starter;
+ }
  private emitRequest(agentId:string,request:AgentSnapshotPayload['pendingPermissions'][number]){
   const occurrence=this.journal?.currentOccurrence(this.serverId,agentId,request.id);
   if(this.journal&&!occurrence)return;
@@ -93,7 +122,7 @@ export class OfficialClient implements OfficialOperations{
   // still describe an older finished turn; never use it to expire a new request.
   // Runtime journals retain one observation clock per exact current occurrence.
   const agent=this.previewAgents.get(agentId);
-  this.emit({agentId,requestId:request.id,occurrence,kind:request.kind==='question'?'question':'permission',timestamp:occurrence?.createdAt??Date.now(),...(agent?{preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),request.kind==='question'?'question':'permission',request)}:{})});
+  this.emitUnlessQuiet(agent,{agentId,requestId:request.id,occurrence,kind:request.kind==='question'?'question':'permission',timestamp:occurrence?.createdAt??Date.now(),...(agent?{preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),request.kind==='question'?'question':'permission',request)}:{})});
  }
  private async withPreviewSlot<T>(body:()=>Promise<T>):Promise<T>{
  const lane=this.previewLane++%this.previewLanes.length;
@@ -126,7 +155,8 @@ export class OfficialClient implements OfficialOperations{
   if(this.terminalPublished.size>=LIMITS.attention&&!this.terminalPublished.has(event.agentId))this.terminalPublished.delete(this.terminalPublished.keys().next().value!);
   this.terminalPublished.set(event.agentId,event.kind+':'+timestamp);
   recoverLiveTurn?.(agent,event.kind,timestamp);
-  this.emit({agentId:event.agentId,kind:event.kind,timestamp,preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),event.kind,undefined,entries)});
+  // Published even when quiet, so recovery never retries it.
+  this.emitUnlessQuiet(agent,{agentId:event.agentId,kind:event.kind,timestamp,preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),event.kind,undefined,entries)});
  }
  };
  // One bounded optional canonical tail, never an additional live subscription or write.
@@ -198,5 +228,5 @@ export class OfficialClient implements OfficialOperations{
   }
  }
  return {...this.notificationSnapshot(),hostName:(info.hostname||hostname()).slice(0,256),measuredAt:Date.now()};}finally{this.requestReads.delete(read)}}
- async close(){this.liveDirectory.stop();this.callbacks.clear();this.terminalPublished.clear();this.previewAgents.clear();this.pendingTasks.clear();this.terminalReads.clear();this.requestReads.clear();this.unlisten?.();await this.subscription?.release().catch(()=>{});await this.sdk.close()}
+ async close(){this.liveDirectory.stop();this.callbacks.clear();this.terminalPublished.clear();this.previewAgents.clear();this.pendingTasks.clear();this.turnStarters.clear();this.terminalReads.clear();this.requestReads.clear();this.unlisten?.();await this.subscription?.release().catch(()=>{});await this.sdk.close()}
 }
