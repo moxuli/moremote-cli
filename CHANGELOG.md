@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Give a live MoRemote Bot three minutes to handle a question, permission or error in a turn it started, in a conversation it manages or a hidden helper it delegated to. If the blocker is still there and the Bot has not asked its owner itself, the alert is delivered. The grace period is counted from the first time the companion deferred it, across reconnects and restarts. Completions of such turns stay quiet.
+- Alert for a Bot's own wake turns again, completion and error included: the completion is the Bot's summary. A Bot in error no longer counts as live, so alerts from the work it manages are delivered at once.
+- Count a turn as the owner's when the owner wrote anywhere in it, not only when they started it.
+
 ## 0.1.18 — 2026-12-13
 
 - Quiet turns a live MoRemote Bot on another host started in a conversation it manages here. The Bot is confirmed through this host's own Paseo link to that host, and the turn must name that host as its sender's. Without such a link, or when the host does not answer, the alert is delivered as before.

@@ -1,24 +1,35 @@
 import type {AgentSnapshotPayload} from '@getpaseo/protocol/messages';
 
-// Decision 0003: the phone is not alerted about work it does not list or work a
-// MoRemote Bot handles. Only positive evidence quiets an alert; every failure alerts.
+// Decision 0004 (amending 0003): the phone is not alerted about work it does not list.
+// A live MoRemote Bot gets a grace period for the blockers in the turns it starts; if it
+// has not handled one by then, the owner is alerted. Only positive evidence holds an alert
+// back; every failure alerts.
 
 export type AttentionKind='finished'|'question'|'permission'|'error';
 export type TurnStarter={turnId:string;by:'user'}|{turnId:string;by:'agent';senderId:string;senderServerId?:string};
-export interface QuietReads{
+/** The Bot that handles a deferred alert; `serverId` when it runs on a linked host. */
+export type ManagingBot={id:string;serverId?:string};
+export type Verdict={action:'deliver'}|{action:'drop'}|{action:'defer';bot:ManagingBot};
+export interface AgentReads{
  /** null when the agent is not on this host; throws when the read fails. */
  agent(agentId:string):Promise<AgentSnapshotPayload|null>;
- /** null when the turn's first entry is not in evidence. */
- turnStarter(agent:AgentSnapshotPayload):Promise<TurnStarter|null>;
  /**
   * An agent on a host this one links to, read through the link; null when it is not there.
   * Throws when the host cannot be reached. Absent when this host cannot route.
   */
  linkedAgent?(serverId:string,agentId:string):Promise<AgentSnapshotPayload|null>;
 }
+export interface QuietReads extends AgentReads{
+ /** null when the turn's first entry is not in evidence. */
+ turnStarter(agent:AgentSnapshotPayload):Promise<TurnStarter|null>;
+}
+
+/** How long a live Bot has to handle a blocker before the owner is alerted. */
+export const BOT_GRACE_MS=180_000;
 
 const PARENT='paseo.parent-agent-id', BOT='moremote.bot', SUPERVISOR='moremote.supervisor', SUPERVISOR_SERVER='moremote.supervisor-server', DORMANCY='moremote.bot-dormancy-hours';
 const DEFAULT_DORMANCY_HOURS=24;
+const DELIVER:Verdict={action:'deliver'}, DROP:Verdict={action:'drop'};
 
 /** An empty label reads as absent, as in the app. */
 function label(agent:AgentSnapshotPayload,key:string):string|null{
@@ -27,69 +38,90 @@ function label(agent:AgentSnapshotPayload,key:string):string|null{
 }
 function nonempty(value:string|null|undefined){return value?.trim()||null}
 
-/** Only these agents can be quieted, so ordinary conversations never pay for a read. */
+/** Only these agents can be held back, so ordinary conversations and Bots never pay for a read. */
 export function quietCandidate(agent:AgentSnapshotPayload){
- return label(agent,PARENT)!==null||label(agent,SUPERVISOR)!==null||label(agent,BOT)!==null;
+ return label(agent,PARENT)!==null||label(agent,SUPERVISOR)!==null;
 }
 
-/** A Bot whose watcher still runs: labelled, not archived, its user spoke within its dormancy window. */
+/** A Bot whose watcher still runs: labelled, not archived, not in error, its user spoke within its dormancy window. */
 export function isLiveBot(agent:AgentSnapshotPayload,now:number){
- if(!label(agent,BOT)||agent.archivedAt)return false;
+ if(!label(agent,BOT)||agent.archivedAt||agent.status==='error')return false;
  const hours=Number(label(agent,DORMANCY));
  const window=(Number.isFinite(hours)&&hours>0?hours:DEFAULT_DORMANCY_HOURS)*3600_000;
  const since=Date.parse(agent.lastUserMessageAt??agent.createdAt);
  return Number.isFinite(since)&&now<=since+window;
 }
 
+type Entry={turnId?:string;item:unknown};
+const isUserMessage=(entry:Entry)=>(entry.item as {type?:unknown})?.type==='user_message';
+
 /**
  * The first entry of a turn: a user message, or an agent message naming its sender.
+ * A user message anywhere in the turn makes it the user's: they steered it.
  * Without an explicit turn, the turn is the newest entry's; an untagged newest entry
  * is unknown ownership. An item page whose first entry belongs to the turn may have
  * cut it, unless the page holds whole turns or has nothing older.
  */
-export function turnStarterFrom(entries:readonly {turnId?:string;item:unknown}[],
+export function turnStarterFrom(entries:readonly Entry[],
  window:{turnId?:string;wholeTurn:boolean;hasOlder:boolean}):TurnStarter|null{
  const turnId=nonempty(window.turnId)??nonempty(entries.at(-1)?.turnId);
  if(!turnId)return null;
- const index=entries.findIndex(entry=>entry.turnId?.trim()===turnId);
- if(index<0||(index===0&&window.hasOlder&&!window.wholeTurn))return null;
- const item=entries[index].item as {type?:unknown;agentMessage?:{sender?:{id?:unknown;serverId?:unknown}}};
- if(item?.type==='user_message')return {turnId,by:'user'};
+ const turn=entries.filter(entry=>entry.turnId?.trim()===turnId);
+ if(turn.some(isUserMessage))return {turnId,by:'user'};
+ if(!turn.length||(turn[0]===entries[0]&&window.hasOlder&&!window.wholeTurn))return null;
+ const item=turn[0].item as {type?:unknown;agentMessage?:{sender?:{id?:unknown;serverId?:unknown}}};
  const from=item?.type==='tool_call'?item.agentMessage?.sender:undefined;
  if(typeof from?.id!=='string'||!from.id.trim())return null;
  const server=typeof from.serverId==='string'&&from.serverId.trim()?from.serverId.trim():undefined;
  return {turnId,by:'agent',senderId:from.id.trim(),...(server?{senderServerId:server}:{})};
 }
 
-/** Never throws: a failed read delivers the alert as before. Liveness uses the clock after each read. */
-export async function shouldQuiet(agent:AgentSnapshotPayload,kind:AttentionKind,reads:QuietReads,now:number|(()=>number)=Date.now):Promise<boolean>{
+/**
+ * The decision table of decision 0004. Never throws: a failed read delivers the alert.
+ * Liveness uses the clock after each read.
+ */
+export async function classify(agent:AgentSnapshotPayload,kind:AttentionKind,reads:QuietReads,now:number|(()=>number)=Date.now):Promise<Verdict>{
  const clock=typeof now==='function'?now:()=>now;
- if(!quietCandidate(agent))return false;
+ if(!quietCandidate(agent))return DELIVER;
  try{
   const parentId=label(agent,PARENT);
   if(parentId){
    // The sidebar lists a delegated child only when both workspaces are known and differ.
    const parent=await reads.agent(parentId);
    const own=nonempty(agent.workspaceId), theirs=nonempty(parent?.workspaceId);
-   if(!own||!theirs||own===theirs)return true;
+   if(!own||!theirs||own===theirs)return parent&&label(parent,BOT)?await helper(agent,parent,kind,reads,clock):DROP;
   }
+  // A Bot's own conversation always alerts: its wake completion is the one summary.
   const supervisor=label(agent,SUPERVISOR);
-  if(!label(agent,BOT)&&(!supervisor||supervisor===agent.id))return false;
+  if(!supervisor||supervisor===agent.id)return DELIVER;
   const starter=await reads.turnStarter(agent);
-  const selfBot=isLiveBot(agent,clock());
-  if(starter?.by!=='agent')return false;
-  // A wake: the Bot's own message. Its questions are how it reaches its user.
-  if(selfBot&&starter.senderId===agent.id)return kind==='finished'||kind==='error';
-  if(!supervisor||supervisor===agent.id||starter.senderId!==supervisor)return false;
-  // A Bot on another host (spec 20, Across hosts): the turn must come from that host, and the
-  // Bot must be read live through this host's link to it. No link, no read: the alert stays.
-  const server=label(agent,SUPERVISOR_SERVER);
-  if(server){
-   if(starter.senderServerId!==server||!reads.linkedAgent)return false;
-   const remote=await reads.linkedAgent(server,supervisor);
-   return remote!==null&&isLiveBot(remote,clock());
-  }
-  const managing=await reads.agent(supervisor);
-  return managing!==null&&isLiveBot(managing,clock());
- }catch{return false}
+  if(starter?.by!=='agent'||starter.senderId!==supervisor)return DELIVER;
+  const bot=await liveSupervisor(agent,supervisor,starter.senderServerId,reads,clock);
+  if(!bot)return DELIVER;
+  return kind==='finished'?DROP:{action:'defer',bot};
+ }catch{return DELIVER}
+}
+
+/** A hidden helper of a Bot: the Bot reports its completion; its blockers fall back to the owner. */
+async function helper(agent:AgentSnapshotPayload,parent:AgentSnapshotPayload,kind:AttentionKind,reads:QuietReads,clock:()=>number):Promise<Verdict>{
+ const starter=await reads.turnStarter(agent);
+ if(starter?.by==='user')return DELIVER;
+ if(kind==='finished')return DROP;
+ const fromBot=starter?.by==='agent'&&starter.senderId===parent.id;
+ return fromBot&&isLiveBot(parent,clock())?{action:'defer',bot:{id:parent.id}}:DELIVER;
+}
+
+/**
+ * The managing Bot, when it is live. A Bot on another host (spec 20, Across hosts): the turn
+ * must come from that host, and the Bot must be read live through this host's link to it.
+ */
+async function liveSupervisor(agent:AgentSnapshotPayload,supervisor:string,senderServerId:string|undefined,reads:QuietReads,clock:()=>number):Promise<ManagingBot|null>{
+ const server=label(agent,SUPERVISOR_SERVER);
+ if(server){
+  if(senderServerId!==server||!reads.linkedAgent)return null;
+  const remote=await reads.linkedAgent(server,supervisor);
+  return remote!==null&&isLiveBot(remote,clock())?{id:supervisor,serverId:server}:null;
+ }
+ const managing=await reads.agent(supervisor);
+ return managing!==null&&isLiveBot(managing,clock())?{id:supervisor}:null;
 }

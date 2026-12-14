@@ -19,8 +19,10 @@ import { LIMITS } from './limits.js';
 import {buildNotificationPreview,type NotificationPreview} from './notification-preview.js';
 import {LiveDirectory} from './live-directory.js';
 import {evidenceForCommand,contentDigest,type Evidence} from './evidence.js';
-import {quietCandidate,shouldQuiet,turnStarterFrom,type AttentionKind,type TurnStarter} from './attention-quieting.js';
-export interface Attention{preview?:NotificationPreview;agentId:string;requestId?:string;requestBinding?:string;occurrence?:Occurrence;kind:'finished'|'question'|'permission'|'error';timestamp:number}
+import {BOT_GRACE_MS,classify,quietCandidate,turnStarterFrom,type AgentReads,type AttentionKind,type TurnStarter,type Verdict} from './attention-quieting.js';
+import {errorDeferral,requestDeferral,type DeferredSubject} from './attention-deferral.js';
+/** `deferUntil`: a live Bot's grace period (decision 0004); `deferralKey` names what it waits on. */
+export interface Attention{preview?:NotificationPreview;agentId:string;requestId?:string;requestBinding?:string;occurrence?:Occurrence;kind:'finished'|'question'|'permission'|'error';timestamp:number;deferUntil?:number;deferralKey?:string}
 type TerminalAttention={agentId:string;kind:'finished'|'error';timestamp:number;observedOrder:number};
 type TerminalRead={event:TerminalAttention;valid:boolean;next:TerminalAttention|null};
 type RequestRead={agentId?:string;observedOrder:number;stale:Set<string>};
@@ -46,7 +48,7 @@ export class OfficialClient implements OfficialOperations{
  private previewAgents=new Map<string,AgentSnapshotPayload>();
  private pendingTasks=new Map<string,ReturnType<typeof projectTask>>();
  private turnStarters=new Map<string,TurnStarter>();
- private requestQuiet=new Map<string,Promise<boolean>>();
+ private requestVerdicts=new Map<string,Promise<Verdict>>();
  private closed=false;
  constructor(readonly config:Config,private journal?:OperationJournal,onDisplayChange?:()=>void){const target=config.target||localListen(config.paseoHome);const password=parseHostTarget(target).password||process.env.PASEO_PASSWORD;
  this.sdk=createHostClient(target,{clientId:config.clientId,clientType:'cli',appVersion:'moremote-cli/0.1.0',...(password?{password}:{localCredential:()=>readLocalCredentialForTarget(config.paseoHome,target)}),reconnect:{enabled:false},connectTimeoutMs:15000,logger:{debug(){},info(){},warn(){},error(){}}});this.liveDirectory=new LiveDirectory(this.sdk,onDisplayChange);}
@@ -70,7 +72,7 @@ export class OfficialClient implements OfficialOperations{
  void this.readCurrent(p.agentId,agent=>{for(const r of agent?.pendingPermissions||[])this.emitRequest(p.agentId,r)}).catch(()=>{});
  }}
  if(message.type==='agent_permission_request'){const p=message.payload;this.fenceRequestReads(p.agentId,++this.observationOrder);void this.readCurrent(p.agentId,agent=>{const r=agent?.pendingPermissions?.find(r=>r.id===p.request.id);if(r)this.emitRequest(p.agentId,r)}).catch(()=>{})}
- if(message.type==='agent_permission_resolved'){const p=message.payload;this.fenceRequestReads(p.agentId,++this.observationOrder);this.journal?.resolution(this.serverId,p.agentId,p.requestId,this.generation,p.resolution);this.requestQuiet.delete(p.agentId+'\n'+p.requestId);const task=this.pendingTasks.get(p.agentId);if(task){task.pendingRequests=task.pendingRequests.filter(r=>r.requestId!==p.requestId);if(!task.pendingRequests.length)this.pendingTasks.delete(p.agentId)}}
+ if(message.type==='agent_permission_resolved'){const p=message.payload;this.fenceRequestReads(p.agentId,++this.observationOrder);this.journal?.resolution(this.serverId,p.agentId,p.requestId,this.generation,p.resolution);this.requestVerdicts.delete(p.agentId+'\n'+p.requestId);const task=this.pendingTasks.get(p.agentId);if(task){task.pendingRequests=task.pendingRequests.filter(r=>r.requestId!==p.requestId);if(!task.pendingRequests.length)this.pendingTasks.delete(p.agentId)}}
  });
  // The SDK keeps an unacknowledged subscription pending across disconnects.
  // This adapter reconnects with a fresh client, so the old wait must end.
@@ -91,14 +93,22 @@ export class OfficialClient implements OfficialOperations{
  liveActivitySnapshot(){const agents=this.liveDirectory.snapshot();return agents?{daemonServerId:this.serverId,hostName:this.info()?.hostname||hostname(),agents,workspaces:this.liveDirectory.workspaces(),requestWorkspace:(id:string)=>this.liveDirectory.requestWorkspace(id)}:null}
  info():ServerInfoStatusPayload|null{return this.sdk.getLastServerInfoMessage()}
  private emit(event:Attention){if(Number.isSafeInteger(event.timestamp)&&event.timestamp>=0)for(const cb of this.callbacks)cb(event)}
- // Decision 0003: hidden children and Bot-driven turns do not alert. Unlabelled agents never pay a read.
- private quiet(agent:AgentSnapshotPayload,kind:AttentionKind,accept:(current:AgentSnapshotPayload)=>boolean){
-  return shouldQuiet(agent,kind,{
-   // The daemon also resolves titles and prefixes; only the exact agent is evidence.
-   agent:async agentId=>{const found=(await this.sdk.fetchAgent({agentId,timeout:15000}))?.agent;return found?.id===agentId?found:null},
-   turnStarter:target=>this.readTurnStarter(target,accept),
-   linkedAgent:(serverId,agentId)=>this.readLinkedAgent(serverId,agentId),
-  });
+ /** Exact agent reads, here and through links; also used to re-check a deferral when it falls due. */
+ agentReads():AgentReads{return {
+  // The daemon also resolves titles and prefixes; only the exact agent is evidence.
+  agent:async agentId=>{const found=(await this.sdk.fetchAgent({agentId,timeout:15000}))?.agent;return found?.id===agentId?found:null},
+  linkedAgent:(serverId,agentId)=>this.readLinkedAgent(serverId,agentId),
+ }}
+ // Decision 0004: hidden children do not alert, a live Bot gets a grace period. Unlabelled agents never pay a read.
+ private verdict(agent:AgentSnapshotPayload,kind:AttentionKind,accept:(current:AgentSnapshotPayload)=>boolean){
+  return classify(agent,kind,{...this.agentReads(),turnStarter:target=>this.readTurnStarter(target,accept)});
+ }
+ /** A deferred alert falls due when the grace period that began at its subject's first deferral ends. */
+ private apply(event:Attention,verdict:Verdict,deferral:{key:string;subject:DeferredSubject}):Attention|null{
+  if(verdict.action==='drop')return null;
+  if(verdict.action==='deliver')return event;
+  const firstSeen=this.journal?.defer(deferral.key,deferral.subject,verdict.bot,Date.now())??Date.now();
+  return {...event,deferUntil:firstSeen+BOT_GRACE_MS,deferralKey:deferral.key};
  }
  /** One agent on a linked host, through this daemon's route to it; the route closes after the read. */
  private async readLinkedAgent(serverId:string,agentId:string){
@@ -128,7 +138,8 @@ export class OfficialClient implements OfficialOperations{
   // The page must describe the same turn the alert came from.
   if(timeline.agentId!==agent.id||!timeline.agent||!accept(timeline.agent)||timeline.staleCursor||timeline.gap)return null;
   const starter=turnStarterFrom(timeline.entries,{turnId,wholeTurn,hasOlder:timeline.hasOlder===true});
-  if(starter)this.remember(this.turnStarters,agent.id+'\n'+starter.turnId,starter);
+  // Only the owner's claim is final: they can still steer a turn an agent started.
+  if(starter?.by==='user')this.remember(this.turnStarters,agent.id+'\n'+starter.turnId,starter);
   return starter;
  }
  private remember<V>(map:Map<string,V>,key:string,value:V){
@@ -146,19 +157,23 @@ export class OfficialClient implements OfficialOperations{
   const event:Attention={agentId,requestId:request.id,occurrence,kind,timestamp:occurrence?.createdAt??Date.now(),...(agent?{preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),kind,request)}:{})};
   const decision=agent&&quietCandidate(agent)?this.requestDecision(agent,request):null;
   if(!decision){this.emit(event);return}
-  void decision.then(quiet=>{if(!quiet&&!this.closed&&(!occurrence||this.journal?.isCurrent(occurrence)))this.emit(event)}).catch(()=>{});
+  void decision.then(verdict=>{
+   if(this.closed||occurrence&&!this.journal?.isCurrent(occurrence))return;
+   const held=this.apply(event,verdict,requestDeferral(this.serverId,agentId,request,occurrence?.fingerprint));
+   if(held)this.emit(held);
+  }).catch(()=>{});
  }
  /** A request is decided once, against the turn it was first observed in; later turns never reclassify it. */
  private requestDecision(agent:AgentSnapshotPayload,request:AgentSnapshotPayload['pendingPermissions'][number]){
   const occurrence=this.journal?.currentOccurrence(this.serverId,agent.id,request.id);
   if(this.journal&&!occurrence)return null;
   const key=occurrence?.occurrenceId??agent.id+'\n'+request.id;
-  let decision=this.requestQuiet.get(key);
+  let decision=this.requestVerdicts.get(key);
   if(!decision){
    // Without a turn identity nothing binds the request to the turn read.
    const turn=agent.activeTurn?.turnId;
-   decision=this.quiet(agent,request.kind==='question'?'question':'permission',current=>!!turn&&current.activeTurn?.turnId===turn);
-   this.remember(this.requestQuiet,key,decision);
+   decision=this.verdict(agent,request.kind==='question'?'question':'permission',current=>!!turn&&current.activeTurn?.turnId===turn);
+   this.remember(this.requestVerdicts,key,decision);
   }
   return decision;
  }
@@ -186,9 +201,9 @@ export class OfficialClient implements OfficialOperations{
   }catch{ /* Title/host remain useful when an optional read fails; never delay beyond five seconds. */ }
  }
  // Decided while the read is fenced: a newer event or snapshot still retires it.
- let quiet=false;
+ let verdict:Verdict={action:'deliver'};
  if(!published&&read.valid&&!read.next&&agent&&canonical!==null&&quietCandidate(agent)&&this.terminalReads.get(event.agentId)===read){
-  quiet=await this.quiet(agent,event.kind,current=>{const same=this.terminalTimestamp(current,event)===canonical;if(!same)read.valid=false;return same});
+  verdict=await this.verdict(agent,event.kind,current=>{const same=this.terminalTimestamp(current,event)===canonical;if(!same)read.valid=false;return same});
  }
  if(this.terminalReads.get(event.agentId)!==read)return;
  this.terminalReads.delete(event.agentId);
@@ -198,8 +213,10 @@ export class OfficialClient implements OfficialOperations{
   if(this.terminalPublished.size>=LIMITS.attention&&!this.terminalPublished.has(event.agentId))this.terminalPublished.delete(this.terminalPublished.keys().next().value!);
   this.terminalPublished.set(event.agentId,event.kind+':'+timestamp);
   recoverLiveTurn?.(agent,event.kind,timestamp);
-  // Published even when quiet, so recovery never retries it.
-  if(!quiet)this.emit({agentId:event.agentId,kind:event.kind,timestamp,preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),event.kind,undefined,entries)});
+  // Published even when dropped, so recovery never retries it.
+  const held=this.apply({agentId:event.agentId,kind:event.kind,timestamp,preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),event.kind,undefined,entries)},
+   verdict,errorDeferral(this.serverId,event.agentId,timestamp));
+  if(held)this.emit(held);
  }
  };
  // One bounded optional canonical tail, never an additional live subscription or write.
@@ -272,5 +289,5 @@ export class OfficialClient implements OfficialOperations{
   }
  }
  return {...this.notificationSnapshot(),hostName:(info.hostname||hostname()).slice(0,256),measuredAt:Date.now()};}finally{this.requestReads.delete(read)}}
- async close(){this.closed=true;this.liveDirectory.stop();this.callbacks.clear();this.terminalPublished.clear();this.previewAgents.clear();this.pendingTasks.clear();this.turnStarters.clear();this.requestQuiet.clear();this.terminalReads.clear();this.requestReads.clear();this.unlisten?.();await this.subscription?.release().catch(()=>{});await this.sdk.close()}
+ async close(){this.closed=true;this.liveDirectory.stop();this.callbacks.clear();this.terminalPublished.clear();this.previewAgents.clear();this.pendingTasks.clear();this.turnStarters.clear();this.requestVerdicts.clear();this.terminalReads.clear();this.requestReads.clear();this.unlisten?.();await this.subscription?.release().catch(()=>{});await this.sdk.close()}
 }

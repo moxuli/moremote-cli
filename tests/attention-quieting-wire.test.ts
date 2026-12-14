@@ -70,7 +70,7 @@ const finishedEvent=(agentId:string,reason='finished')=>({type:'agent_attention_
 const requestEvent=(agent:AgentSnapshotPayload,index=0)=>({type:'agent_permission_request',payload:{subscriptionId,agentId:agent.id,request:agent.pendingPermissions[index]}});
 const config=(dir:string,port:number)=>({version:1 as const,clientId:'moremote-cli-quiet-test',target:'tcp://127.0.0.1:'+port+'?password=synthetic-wire',paseoHome:dir,allowLoopbackHttp:true,cloudEnabled:false,pairs:[]});
 
-test('real SDK wire: hidden children and Bot-driven turns stay silent; everything else alerts',{timeout:30000},async t=>{
+test('real SDK wire: hidden children and Bot-started completions stay silent, Bot-started blockers are deferred, everything else alerts',{timeout:30000},async t=>{
  const agents=new Map<string,AgentSnapshotPayload>(),timelines=new Map<string,Timeline>();
  const add=(agent:AgentSnapshotPayload,timeline=userTurn)=>{agents.set(agent.id,agent);timelines.set(agent.id,timeline)};
  const parent=snapshot('synthetic-parent',{workspaceId:'w1'});
@@ -82,6 +82,9 @@ test('real SDK wire: hidden children and Bot-driven turns stay silent; everythin
  add(finished('bot-wake-finished',{'moremote.bot':'1'}),[...userTurn,...agentTurn('bot-wake-finished')]);
  add(asking('managed-question',managedBy),[...userTurn,...agentTurn(bot.id)]);
  add(asking('bot-wake-question',{'moremote.bot':'1'}),[...userTurn,...agentTurn('bot-wake-question')]);
+ // A Bot's hidden helper, and a Bot whose own wake turn failed.
+ add(asking('bot-helper',{'paseo.parent-agent-id':bot.id}),agentTurn(bot.id));
+ add(snapshot('bot-wake-error',{labels:{'moremote.bot':'1'},status:'error',requiresAttention:true,attentionReason:'error',attentionTimestamp:iso(-10),activeTurn:null}),agentTurn('bot-wake-error'));
  // The daemon resolves titles too: a missing supervisor ID can match another live Bot's title.
  const aliases=new Map([['synthetic-gone-bot',snapshot('synthetic-other-bot',{labels:{'moremote.bot':'1'},title:'synthetic-gone-bot'})]]);
  add(finished('managed-by-gone',{'moremote.supervisor':'synthetic-gone-bot'}),[...userTurn,...agentTurn('synthetic-gone-bot')]);
@@ -108,17 +111,22 @@ test('real SDK wire: hidden children and Bot-driven turns stay silent; everythin
  const official=new OfficialClient(config(dir,server.port));
  t.after(async()=>{await server.close();await official.sdk.close().catch(()=>{});await rm(dir,{recursive:true,force:true})});
  const alerts:Attention[]=[];official.onAttention(event=>alerts.push(event));
- const alertsFor=(id:string)=>alerts.filter(alert=>alert.agentId===id).length;
+ const immediateFor=(id:string)=>alerts.filter(alert=>alert.agentId===id&&alert.deferUntil===undefined).length;
+ const label=(alert:Attention)=>alert.agentId+':'+alert.kind+(alert.deferUntil===undefined?'':':deferred');
  await official.connect();
  for(const id of ['managed-by-bot','managed-by-user','plain','hidden-child','bot-wake-finished','managed-by-gone','cleared-later','switched-turn'])server.send(finishedEvent(id));
- server.send(finishedEvent('gap-error','error'));
- for(const id of ['managed-question','bot-wake-question','managed-no-turn'])server.send(requestEvent(agents.get(id)!));
+ server.send(finishedEvent('gap-error','error'));server.send(finishedEvent('bot-wake-error','error'));
+ for(const id of ['managed-question','bot-wake-question','managed-no-turn','bot-helper'])server.send(requestEvent(agents.get(id)!));
  server.send(requestEvent(agents.get('two-questions')!,0));server.send(requestEvent(agents.get('two-questions')!,1));
- for(let i=0;i<40&&alerts.length<5;i++)await sleep(100);
+ for(let i=0;i<40&&alerts.length<10;i++)await sleep(100);
  await sleep(800);
- assert.deepEqual(alerts.map(alert=>alert.agentId+':'+alert.kind).sort(),
-  ['bot-wake-question:question','managed-by-gone:finished','managed-by-user:finished','managed-no-turn:question','plain:finished'],
-  'only user-started or unbound turns, the unlabelled conversation, a Bot that is not the exact supervisor and the Bot escalation alert');
+ assert.deepEqual(alerts.map(label).sort(),
+  ['bot-helper:question:deferred','bot-wake-error:error','bot-wake-finished:finished','bot-wake-question:question','managed-by-gone:finished','managed-by-user:finished','managed-no-turn:question',
+   'managed-question:question:deferred','plain:finished','two-questions:question:deferred'],
+  'Bot-started blockers wait for the grace period; the Bot\'s own turns, user-started or unbound turns, the unlabelled conversation and a Bot that is not the exact supervisor alert');
+ const held=alerts.find(alert=>alert.deferUntil!==undefined)!;
+ assert.ok(held.deferUntil!-Date.now()>170_000&&held.deferUntil!-Date.now()<=180_000,'three minutes from first sight');
+ assert.equal(alerts.find(alert=>alert.agentId==='two-questions')?.requestId,'request-b','the newer event fences the older read; the next snapshot emits request-a');
  assert.ok(server.state.maxInflight<=2,'turn reads share the two preview slots: '+server.state.maxInflight);
  assert.ok(server.state.timelineRequests.some(m=>m.wholeTurns===true&&m.limit===1&&m.projection==='canonical'),'reads one whole turn when the daemon pages by turn');
  assert.ok(!server.state.timelineRequests.some(m=>m.agentId==='plain'&&m.wholeTurns),'an unlabelled conversation pays no turn read');
@@ -128,8 +136,8 @@ test('real SDK wire: hidden children and Bot-driven turns stay silent; everythin
  server.send(requestEvent(agents.get('managed-question')!));
  server.send({type:'agent_attention_required',payload:{subscriptionId,agentId:'two-questions',reason:'permission',timestamp:iso(0),shouldNotify:false}});
  await sleep(600);
- assert.equal(alertsFor('managed-question'),0,'a pending request keeps the turn it was first seen in');
- assert.equal(alertsFor('two-questions'),0,'every pending request is decided when first observed');
+ assert.equal(immediateFor('managed-question'),0,'a pending request keeps the turn it was first seen in');
+ assert.equal(immediateFor('two-questions'),0,'every pending request is decided when first observed');
 
  // A resolved request ID that reappears in the owner's turn is a new request.
  const reused=agents.get('managed-question')!;
@@ -137,7 +145,7 @@ test('real SDK wire: hidden children and Bot-driven turns stay silent; everythin
  await sleep(100);
  server.send(requestEvent(reused));
  await sleep(600);
- assert.equal(alertsFor('managed-question'),1,'the reused request is decided again');
+ assert.equal(immediateFor('managed-question'),1,'the reused request is decided again, in the owner\'s turn');
 });
 
 test('closing while a quiet decision is pending never touches the closed journal',{timeout:30000},async t=>{

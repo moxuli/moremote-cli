@@ -23,6 +23,7 @@ import {encryptNotificationPreview} from './notification-preview.js';
 import {PaseoStartup} from './paseo-startup.js';
 import {currentDefinition,migrateWindowsLoginRecovery} from './service.js';
 import {recoverCatalogRetirements} from './retired-pair-recovery.js';
+import {settleDeferrals} from './attention-deferral.js';
 function stableId(value:unknown){const h=createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32);return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20)}
 export async function queueAttention(journal:OperationJournal,pair:Pair,event:Attention&{sourceFingerprint?:string;occurrence?:Occurrence},now=Date.now(),includePreview=true){
  if(event.timestamp+LIMITS.snapshotMs<=now||event.timestamp>now+LIMITS.futureMs)return;
@@ -32,7 +33,8 @@ export async function queueAttention(journal:OperationJournal,pair:Pair,event:At
  const id=event.requestId&&event.occurrence?stableId([pair.pairId,event.agentId,event.kind,event.requestId,'occurrence',event.occurrence.occurrenceId]):stableId([pair.pairId,event.agentId,event.kind,event.requestId||'',event.sourceFingerprint||'',event.requestId&&!event.sourceFingerprint?null:event.timestamp]);const issuedAt=event.timestamp;const envelope=await sealEnvelope(decode(pair.rootKey,32),{version:1,pairId:pair.pairId,id,channel:'attention',issuedAt,expiresAt:issuedAt+LIMITS.snapshotMs},payload);
  const preview=includePreview&&event.preview?await encryptNotificationPreview(pair,envelope,{agentId:event.agentId,kind:event.kind,timestamp:event.timestamp},event.preview):undefined;
  const topic=await presenceTopic(decode(pair.rootKey,32),pair.pairId,event.agentId);if(event.occurrence&&!journal.isCurrent(event.occurrence))return;
- journal.queueAttention(pair.pairId,id,envelope.expiresAt,{id,kind:event.kind,topic,envelope,...(preview?{preview}:{})},payload);
+ journal.queueAttention(pair.pairId,id,envelope.expiresAt,{id,kind:event.kind,topic,envelope,...(preview?{preview}:{})},payload,
+  event.deferUntil!==undefined&&event.deferralKey?{notBefore:event.deferUntil,key:event.deferralKey}:undefined);
 }
 export async function boundAttention(journal:OperationJournal,pair:Pair,event:Attention,official:Pick<OfficialClient,'requestContext'|'generation'>){
  if(!event.requestId)return event;
@@ -146,6 +148,8 @@ export async function runRuntime(dir:string,version?:string){
  const liveSnapshot=official.liveActivitySnapshot(), observation=liveObservation(liveSnapshot,Date.now());
  // Persist every active phone's events before the first network send.
  if(config.cloudEnabled)for(const pair of config.pairs.filter(p=>p.active&&p.relayRetiredAt===undefined&&!journal.pairRevoked(p.pairId)))for(const event of events){const bound=await boundAttention(journal,pair,event,official);if(bound)await queueAttention(journal,pair,bound,Date.now(),displays.get(pair.pairId)?.previews!==false)}
+ // Decision 0004: a deferral whose grace period ended is re-checked once, then released or retired.
+ await settleDeferrals(journal,official.agentReads(),now);
  for(const pair of config.pairs){if(stopped)break;const cloud=clouds.get(pair.pairId);if(!cloud||cycleFences.get(cloud.origin)?.error)continue;try{
  if(pair.daemonServerId&&pair.daemonServerId!==official.info()!.serverId){if(journal.pairRevoked(pair.pairId)||pair.relayRetiredAt!==undefined)continue;throw Error('PAIR_DAEMON_MISMATCH')}
  // Pairing and recovery concern explicit pending work. Neither can dispatch a new cloud command.

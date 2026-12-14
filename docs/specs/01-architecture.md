@@ -90,19 +90,25 @@ receipts for work previously attempted. See the [delivery decision](../decisions
 
 ## Quiet attention for agent-driven work
 
-The phone is not alerted about work it would not show and work a MoRemote Bot
-handles. The [quiet attention decision](../decisions/0003-quiet-agent-driven-attention.md)
-defines these rules:
+The phone is not alerted about work it would not show. A MoRemote Bot gets a
+grace period for the work it handles. The
+[quiet attention decision](../decisions/0003-quiet-agent-driven-attention.md)
+and the [grace period decision](../decisions/0004-bot-grace-period-attention.md)
+define these rules:
 
 - A delegated conversation alerts only when the phone lists it as a workspace
-  root.
-- A turn started by the conversation's managing live Bot does not alert.
-- A live Bot's own wake turns alert only for questions and permissions.
+  root. A hidden helper of a Bot is the exception for its blockers.
+- In a turn the managing live Bot started, completion does not alert. A
+  question, permission or error waits three minutes, then alerts if it is still
+  there and the Bot has not escalated to its owner.
+- A Bot's own conversation always alerts. A Bot in error is not live.
 
 Who started a turn comes from the turn's first timeline entry: a user message,
-or an agent message and its sender. Missing evidence never quiets an alert.
-Quieted occurrences are never queued. The wire format, relay and app are
-unchanged.
+or an agent message and its sender. A user message anywhere in the turn makes it
+the owner's. Missing evidence never holds an alert back. Dropped occurrences are
+never queued. Deferred ones wait in the journal with a `notBefore` time measured
+from when the subject was first deferred, so restarts do not extend the wait. The
+wire format, relay and app are unchanged.
 
 ## Action semantics for legacy deliveries
 
