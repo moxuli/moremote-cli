@@ -35,7 +35,7 @@ const botTurn=[entry(1,{type:'tool_call',name:'agent_message',callId:'c1',status
 
 async function fixture(options:{botEscalated?:boolean}={}){
  const root=await mkdtemp(join(process.platform==='win32'?tmpdir():'/tmp','mrg-')),dir=join(root,'c');
- const bot=snapshot('synthetic-bot',{labels:{'moremote.bot':'1'},...(options.botEscalated?{status:'running',activeTurn:{turnId:'b1',startedAt:iso(-1000)},pendingPermissions:[question('bot-question')]}:{})});
+ let bot=snapshot('synthetic-bot',{labels:{'moremote.bot':'1'},...(options.botEscalated?{status:'running',activeTurn:{turnId:'b1',startedAt:iso(-1000)},pendingPermissions:[question('bot-question')]}:{})});
  let managed=snapshot('managed',{labels:{'moremote.supervisor':bot.id},status:'running',activeTurn:{turnId:'t2',startedAt:iso(-60_000)},pendingPermissions:[question('request-1')]});
  const agents=()=>[bot,managed];
  const pushes:{path:string;body:any}[]=[],resolves:string[]=[];let snapshots=0,turnReads=0;
@@ -82,7 +82,8 @@ async function fixture(options:{botEscalated?:boolean}={}){
  const deferred=(at:number)=>{const journal=new OperationJournal(join(dir,'journal.sqlite'));try{return journal.dueDeferrals(at).length}finally{journal.close()}};
  const answer=()=>{managed=snapshot('managed',{labels:managed.labels,status:'running',activeTurn:managed.activeTurn});
   for(const socket of daemon.clients)socket.send(JSON.stringify(wrapSessionMessage({type:'agent_permission_resolved',payload:{subscriptionId:'s',agentId:'managed',requestId:'request-1',resolution:{behavior:'allow'}}} as Parameters<typeof wrapSessionMessage>[0])))};
- return {start,stop,close,alerted,classified,deferred,answer,resolves,snapshots:()=>snapshots,advance:(ms:number)=>child!.send({type:'advance',ms})};
+ const answerBot=()=>{bot=snapshot('synthetic-bot',{labels:{'moremote.bot':'1'}})};
+ return {start,stop,close,alerted,classified,deferred,answer,answerBot,resolves,snapshots:()=>snapshots,advance:(ms:number)=>child!.send({type:'advance',ms})};
 }
 
 test('a Bot-started question answered within two minutes never reaches the relay',{timeout:40000},async()=>{
@@ -107,15 +108,18 @@ test('a Bot-started question still pending at three minutes alerts exactly once'
  }finally{await f.close()}
 });
 
-test('a Bot that escalated to its owner cancels the fallback',{timeout:40000},async()=>{
+test('a Bot waiting on its owner holds the fallback until it is free',{timeout:40000},async()=>{
  const f=await fixture({botEscalated:true});try{
   f.start();await f.classified();
   await until(async()=>(await f.alerted()).includes('synthetic-bot'),'BOT_QUESTION_NOT_ALERTED');
   f.advance(BOT_GRACE_MS+5000);await sleep(2*CYCLE);
-  assert.deepEqual(await f.alerted(),['synthetic-bot'],'only the Bot\'s own question');
-  await f.stop();
-  assert.equal(f.deferred(Date.now()+BOT_GRACE_MS+20_000),0,'retired at the re-check');
-  assert.deepEqual(f.resolves,[]);
+  assert.deepEqual(await f.alerted(),['synthetic-bot'],'held while the Bot waits on its owner');
+  // The owner answers the Bot; the managed question is still pending.
+  f.answerBot();f.advance(35_000);
+  await until(async()=>(await f.alerted()).includes('managed'),'HELD_ALERT_NOT_RELEASED');
+  await sleep(CYCLE);
+  assert.deepEqual(await f.alerted(),['synthetic-bot','managed']);
+  assert.ok(f.resolves.length<=1,'only the Bot\'s answered question is retracted');
  }finally{await f.close()}
 });
 

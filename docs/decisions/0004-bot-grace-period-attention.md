@@ -48,16 +48,25 @@ decision 0003 dropped their alerts entirely, including their blockers.
    - the question or permission is no longer pending, or was replaced under the
      same ID;
    - the error's attention has cleared, a new turn has started, or a different
-     error replaced it;
-   - the managing Bot is itself waiting on its owner with a question or
-     permission: it escalated, and that question already alerted.
+     error replaced it.
 
-   Otherwise the alert is published. A read failure publishes it.
+   While the managing Bot is itself waiting on its owner with a question or
+   permission, the alert is held and checked again every 30 seconds. The
+   Bot's own question already alerted. Once the Bot is free, the alert is
+   published if it is still owed. If the owner handles the blocker meanwhile,
+   it is retired. The last check before the alert's envelope expires publishes
+   it even if the Bot still waits. Otherwise the alert is published. A read
+   failure publishes it.
 6. **The grace period begins when the companion first defers the subject:** a
    request (host, conversation, request ID and content fingerprint) or an error
    (host, conversation and attention time). Reconnects, new daemon generations
-   and companion restarts keep that time. A subject first deferred more than
-   three minutes ago is published at once.
+   and companion restarts keep that time. A reconnect does not retire a
+   deferred alert that has not been sent: it stays until its re-check, or until
+   the request is observed again and replaces it. The alert is due at the
+   earlier of the end of its grace period and one minute before its ten-minute
+   envelope expires, so an error first seen when already old is still
+   delivered. An alert already past its due time is re-checked and published at
+   once.
 7. **No settings switch.** The behaviour is the same for every owner.
 8. **No evidence means alert as before.** This covers daemons without
    agent-message provenance, failed reads, a turn whose start is outside the
@@ -74,8 +83,14 @@ retracted. The wire format, relay and app are unchanged.
 
 ## Compatibility
 
-- **Journal:** the new column and table are additive. An older companion reading
-  this journal ignores them, so it sends deferred alerts at once.
+- **Journal:** the new column and table are additive, so an older companion can
+  still open this journal.
+- **Rollback to 0.1.18:** on start it retires the previous generation's request
+  alerts, including deferred ones, and decides them again with decision 0003's
+  rule, so Bot-started questions and permissions are silenced again. It ignores
+  `notBefore`, so a deferred error alert is sent at once. It may also ask the
+  relay to retract deferred alerts it never sent; the relay answers 404, which
+  is ignored.
 - **Older companions** keep decision 0003's behaviour until managed update.
 - **Relay and app:** no change. The relay's presence check still suppresses an
   alert for a conversation open on the phone.
@@ -102,6 +117,17 @@ Consequences:
 - **Sender provenance:** any client of the same daemon can claim an agent
   message's sender. That is within the owner's own trust boundary.
 - **Cost:** a deferred alert costs one conversation read and one Bot read when
-  it falls due.
+  it falls due, and again every 30 seconds while its Bot waits on its owner.
+
+Known limits, accepted:
+
+- A Bot that fails during the grace period releases its alerts only at their
+  normal due time, at most three minutes late.
+- An owner steer after a request was first decided delays its alert to the due
+  time; the decision is not revisited.
+- A failed snapshot read skips that cycle, and a new daemon generation sends a
+  fresh alert for a request already alerted. Both predate this decision.
+- Due-time re-checks run one after another, so many deferrals with slow reads
+  can delay one another.
 
 See [architecture](../specs/01-architecture.md).

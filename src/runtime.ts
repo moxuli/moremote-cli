@@ -24,6 +24,7 @@ import {PaseoStartup} from './paseo-startup.js';
 import {currentDefinition,migrateWindowsLoginRecovery} from './service.js';
 import {recoverCatalogRetirements} from './retired-pair-recovery.js';
 import {settleDeferrals} from './attention-deferral.js';
+import {DEFER_EXPIRY_MARGIN_MS} from './attention-quieting.js';
 function stableId(value:unknown){const h=createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32);return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20)}
 export async function queueAttention(journal:OperationJournal,pair:Pair,event:Attention&{sourceFingerprint?:string;occurrence?:Occurrence},now=Date.now(),includePreview=true){
  if(event.timestamp+LIMITS.snapshotMs<=now||event.timestamp>now+LIMITS.futureMs)return;
@@ -34,7 +35,8 @@ export async function queueAttention(journal:OperationJournal,pair:Pair,event:At
  const preview=includePreview&&event.preview?await encryptNotificationPreview(pair,envelope,{agentId:event.agentId,kind:event.kind,timestamp:event.timestamp},event.preview):undefined;
  const topic=await presenceTopic(decode(pair.rootKey,32),pair.pairId,event.agentId);if(event.occurrence&&!journal.isCurrent(event.occurrence))return;
  journal.queueAttention(pair.pairId,id,envelope.expiresAt,{id,kind:event.kind,topic,envelope,...(preview?{preview}:{})},payload,
-  event.deferUntil!==undefined&&event.deferralKey?{notBefore:event.deferUntil,key:event.deferralKey}:undefined);
+  // An alert first seen when already old is released before its envelope expires.
+  event.deferUntil!==undefined&&event.deferralKey?{notBefore:Math.min(event.deferUntil,envelope.expiresAt-DEFER_EXPIRY_MARGIN_MS),key:event.deferralKey}:undefined);
 }
 export async function boundAttention(journal:OperationJournal,pair:Pair,event:Attention,official:Pick<OfficialClient,'requestContext'|'generation'>){
  if(!event.requestId)return event;

@@ -100,7 +100,7 @@ define these rules:
   root. A hidden helper of a Bot is the exception for its blockers.
 - In a turn the managing live Bot started, completion does not alert. A
   question, permission or error waits three minutes, then alerts if it is still
-  there and the Bot has not escalated to its owner.
+  there. While the Bot waits on its owner, it is held until the Bot is free.
 - A Bot's own conversation always alerts. A Bot in error is not live.
 
 Who started a turn comes from the turn's first timeline entry: a user message,

@@ -26,6 +26,10 @@ export interface QuietReads extends AgentReads{
 
 /** How long a live Bot has to handle a blocker before the owner is alerted. */
 export const BOT_GRACE_MS=180_000;
+/** A deferred alert is released at least this long before its envelope expires, so delivery can still retry. */
+export const DEFER_EXPIRY_MARGIN_MS=60_000;
+/** While the managing Bot waits on its owner, a due alert is checked again this often. */
+export const ESCALATED_RECHECK_MS=30_000;
 
 const PARENT='paseo.parent-agent-id', BOT='moremote.bot', SUPERVISOR='moremote.supervisor', SUPERVISOR_SERVER='moremote.supervisor-server', DORMANCY='moremote.bot-dormancy-hours';
 const DEFAULT_DORMANCY_HOURS=24;
