@@ -1,6 +1,7 @@
 # 0003. Quiet attention for agent-driven work
 
-Status: accepted by the owner on 2026-12-13. Not implemented yet.
+Status: accepted by the owner on 2026-12-13, shipped in 0.1.17. Items 3 and 4 are
+superseded by [decision 0004](0004-bot-grace-period-attention.md).
 
 ## Context
 
@@ -27,12 +28,12 @@ sender's agent ID. Agent messages do not move `lastUserMessageAt`.
    and permission.
 2. **The first entry of a turn identifies who started it.** A `user_message`
    means the owner started it. An agent message names the sender.
-3. **A turn started by the managing live Bot does not alert.** This applies when
+3. **Superseded by decision 0004.** **A turn started by the managing live Bot does not alert.** This applies when
    the sender equals the conversation's `moremote.supervisor` label and the
    sender is a live Bot. It covers completion, error, question and permission.
    The Bot's watcher wakes it for pending requests and errors. What it cannot
    decide, it asks in its own conversation, and that question alerts.
-4. **A live Bot's wake turns alert only for its questions.** A wake is a turn in
+4. **Superseded by decision 0004.** **A live Bot's wake turns alert only for its questions.** A wake is a turn in
    the Bot's own conversation started by its own agent message. Its completion
    and error do not alert. Its questions and permissions alert, because that is
    how the Bot escalates.
