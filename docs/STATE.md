@@ -4,6 +4,12 @@ The [event-driven delivery decision](decisions/0002-event-driven-delivery.md)
 records why idle queue reads were removed, why notification actions open the
 conversation, and why terminal activities can use an already verified title.
 
+## Public 0.1.19 — 2026-12-15 UTC
+
+[Release and verification](releases/v0.1.19.md): Bot-started blockers get a
+three-minute grace period instead of silence, and a Bot's own turns alert.
+Next: a live two-host grace-period check and a physical phone check.
+
 ## Public 0.1.18 — 2026-12-13 UTC
 
 [Release and verification](releases/v0.1.18.md): linked-host Bot turns stay
