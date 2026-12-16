@@ -58,7 +58,8 @@ test('systemd scope gets the merged PATH without changing which systemd-run isol
   await writeFile(join(manager, 'systemd-run'), '#!/bin/sh\nif [ "$1" = --help ]; then echo --expand-environment; exit; fi\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n', {mode:0o700});
   await writeFile(join(f.user, 'systemd-run'), '#!/bin/sh\nexit 9\n', {mode:0o700});
   await f.login('exit 1');
-  const env = { ...f.env, XPC_SERVICE_NAME: '', INVOCATION_ID: 'unit', MOREMOTE_INSTALL_PATH: f.user };
+  // Put the fake manager first: a real /usr/bin/systemd-run on Linux runners must not win.
+  const env = { ...f.env, PATH: `${manager}:${system}`, XPC_SERVICE_NAME: '', INVOCATION_ID: 'unit', MOREMOTE_INSTALL_PATH: f.user };
   const res = await spawnPaseoStart(f.home, undefined, { ...f, env, platform: 'linux', systemDirs: [manager] });
   assert.equal(res.ok, true);
   const result = await f.result();
@@ -154,7 +155,7 @@ test('a supervisor appearing during systemd capability discovery wins the handof
 if [ "$1" = --help ]; then : > "${f.home}/published"; echo --expand-environment; exit; fi
 exit 2
 `, {mode:0o700});
-  const env = { ...f.env, INVOCATION_ID: 'unit' };
+  const env = { ...f.env, PATH: `${manager}:${system}`, INVOCATION_ID: 'unit' };
   const { existsSync } = await import('node:fs');
   const res = await spawnPaseoStart(f.home, undefined, { ...f, env, platform: 'linux', systemDirs: [manager],
     isAlive: () => existsSync(join(f.home, 'published')) });
