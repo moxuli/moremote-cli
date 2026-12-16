@@ -168,6 +168,17 @@ runtime. A later disconnect or missing process record during an upgrade
 never starts another supervisor. A host service handles full supervisor
 replacement after startup. Paseo handles worker crashes and relay reconnects.
 
+For an eligible local start, a service recovers executable directories
+before launcher selection and passes them to the launched process. macOS
+and Linux use a bounded login-shell PATH probe, a filtered installer
+snapshot when available and fallback directories. The native service
+markers also identify old jobs without snapshots. The managed bootstrap
+passes the environment through unchanged. Windows inherits the interactive
+task environment. Login output, environment values and executable paths
+are never diagnostics. Cancellation or a supervisor that appears during
+discovery prevents launch. The systemd isolation helper is resolved
+independently of recovered directories.
+
 With `external` startup, even a cold start waits for the host service. An
 explicit target is always external. The setting survives upgrades and setup
 without retargeting or unpairing. An invalid setting cannot authorize launch.
@@ -228,6 +239,14 @@ Revoked-key retirement uses the latest immutable known child deadline: maximum o
 Foreground run requires no installed service and owns an authenticated local IPC stop/status endpoint. PID locks never authorize signalling another process. Native stop first stops/unloads the owned login registration to avoid restart, then stops foreground transport. POSIX data directory/file modes0700/0600 and a companion ownership marker prevent adopting/purging nonempty foreign directories. Windows uses its user-profile ACL. Never point companion data at official data; a foreign directory is rejected, not overwritten.
 
 Explicit service-install/update/uninstall use --yes. macOS LaunchAgent, Linux systemd user unit (XDG_CONFIG_HOME respected), and Windows least-privilege current-user logon task are separate optional platform adapters. Windows ownership probing requires built-in PowerShell; no administrator Windows Service is claimed. Files/registrations bind to the companion data-directory hash; mismatched ownership or unavailable managers fail honestly. Only companion-owned resources are removable. No official service, daemon data, history or credentials are altered.
+
+Before stopping for setup or replacing a service definition, check for
+customization independently of ownership. A modified or unknown template
+fails with `SERVICE_DEFINITION_MODIFIED`. Generated POSIX definitions also
+carry a checksum to detect edits to variable fields. Windows compares the
+native definition with the owned record after scheduler normalization.
+Concurrent file changes invalidate publication. Updates leave the POSIX
+registration untouched and retain the narrow Windows migration below.
 
 The Windows task starts its retained Node entry through a console-free launcher
 built from the bundled C# source with the system .NET Framework compiler.

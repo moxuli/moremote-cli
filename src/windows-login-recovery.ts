@@ -5,8 +5,8 @@ export const windowsLoginRecoverySettings =
   '<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>' +
   `<RestartOnFailure><Interval>${restartInterval}</Interval><Count>${restartCount}</Count></RestartOnFailure>`;
 
-export function windowsLoginRecoveryMigration(legacyXml: string, windowlessXml: string): string {
-  const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'";
+const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'";
+function readTask(legacyXml: string) {
   return `
 $ErrorActionPreference = 'Stop'
 function Get-Sid([string] $account) {
@@ -40,6 +40,21 @@ $baseline = $scheduler.NewTask(0)
 $baseline.XmlText = ${literal(legacyXml)}
 if ($definition.RegistrationInfo.URI -ceq $task.Path) { $baseline.RegistrationInfo.URI = $task.Path }
 $original = $definition.XmlText
+`;
+}
+
+// Task Scheduler canonicalizes defaults, the URI and user IDs on import.
+// Compare with an in-memory definition, without registering or editing a task.
+export function windowsTaskComparison(expected: string) {
+  return readTask(expected) + `
+if ((Normalize-Task $baseline.XmlText) -ceq (Normalize-Task $original)) {
+  [Console]::WriteLine('MOREMOTE_TASK_UNCHANGED')
+}
+`;
+}
+
+export function windowsLoginRecoveryMigration(legacyXml: string, windowlessXml: string): string {
+  return readTask(legacyXml) + `
 function Set-Recovery($definition) {
   $settings = $definition.Settings
   $settings.DisallowStartIfOnBatteries = $false

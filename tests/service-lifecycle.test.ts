@@ -316,3 +316,86 @@ test('Windows startup adoption wraps the retained Node action only after Schedul
   assert.equal((await f.commands()).filter(call=>call.args.includes('-EncodedCommand')).length,2);
  }finally{await f.close()}
 });
+
+test('POSIX services retain only safe installer search directories, Windows inherits the logon environment',()=>{
+ const env={PATH:'/first & second:/100%/$cost:/bin::relative:/bin:/bad\nline:/project/node_modules/.bin',PASEO_PASSWORD:'never-export'};
+ const definition=(platform:string)=>serviceDefinition(platform,'/home/test','/bin/node','/cli.js','/state',env).content;
+ const mac=definition('darwin'),linux=definition('linux'),windows=definition('win32');
+ assert.match(mac,/<key>EnvironmentVariables<\/key><dict><key>MOREMOTE_INSTALL_PATH<\/key><string>\/first &amp; second:\/100%\/\$cost:\/bin<\/string>/);
+ assert.ok(linux.includes('\nEnvironment="MOREMOTE_INSTALL_PATH=/first & second:/100%%/$cost:/bin"\n'));
+ assert.match(windows,/<LogonType>InteractiveToken<\/LogonType>/);
+ assert.doesNotMatch(windows,/MOREMOTE_INSTALL_PATH|first &/);
+ for(const content of [mac,linux,windows])assert.doesNotMatch(content,/never-export|relative|bad|node_modules/);
+});
+
+for(const platform of platforms)test(platform+' reinstall refuses modified service files before manager mutation',executableFixtures,async()=>{
+ const f=await fixture();
+ try{
+  const def=await f.select(platform,true);
+  const customized=platform==='darwin'
+   ? def.content.replace('</dict></plist>','<key>Custom</key><array><true/></array></dict></plist>')
+   : platform==='linux'?def.content.replace('[Service]','[Service]\nEnvironment=USER_ADDED=yes')
+   : def.content.replace('<Settings>','<Settings><Hidden>true</Hidden>');
+  await writeDefinition({...def,content:customized});
+  await assert.rejects(installService(def),/SERVICE_DEFINITION_MODIFIED/);
+  assert.equal(await readFile(def.path,platform==='win32'?'utf16le':'utf8'),customized);
+  assert.ok(!(await f.commands()).some(({args})=>args.some((arg:string)=>['bootout','stop','/End','/Create','enable','bootstrap'].includes(arg))));
+ }finally{await f.close()}
+});
+
+test('stock legacy jobs can move to a new entry, but a hand-edited legacy PATH survives intact',executableFixtures,async()=>{
+ const f=await fixture();
+ try{
+  for(const platform of ['darwin','linux']){
+   const def=await f.select(platform);
+   const old=serviceDefinition(platform,f.home,'/old/node','/old/bin/moremote-cli.js',f.data);
+   const legacy=old.content.replace(/<key>EnvironmentVariables<\/key><dict>.*?<\/dict>|^Environment=.*\n/m,'')
+    .replace(/<!-- moremote-sha256=\w+ -->\n|^# moremote-sha256=\w+\n/m,'');
+   const edited=platform==='darwin'?legacy.replace('</dict></plist>','<key>EnvironmentVariables</key><dict><key>PATH</key><string>/kept</string></dict></dict></plist>')
+    :legacy.replace('[Service]','[Service]\nEnvironment=PATH=/kept');
+   await writeDefinition({...def,content:edited});
+   await assert.rejects(installService(def),/SERVICE_DEFINITION_MODIFIED/);
+   assert.equal(await readFile(def.path,'utf8'),edited);
+   const wrapper=legacy.replace('/old/node','/old/custom-wrapper');
+   await writeDefinition({...def,content:wrapper});
+   await assert.rejects(installService(def),/SERVICE_DEFINITION_MODIFIED/);
+   assert.equal(await readFile(def.path,'utf8'),wrapper);
+   await writeDefinition({...def,content:legacy});
+   await installService(def);
+   assert.equal(await readFile(def.path,'utf8'),def.content);
+   const updated=serviceDefinition(platform,f.home,process.execPath,f.entry,f.data,{PATH:'/next'});
+   await installService(updated);
+   assert.equal(await readFile(def.path,'utf8'),updated.content);
+   const patched=updated.content.replace('/next','/user');
+   await writeDefinition({...def,content:patched});
+   await assert.rejects(installService(def),/SERVICE_DEFINITION_MODIFIED/);
+   assert.equal(await readFile(def.path,'utf8'),patched);
+  }
+ }finally{await f.close()}
+});
+
+test('reinstall also refuses native-only task edits before stopping the Windows task',executableFixtures,async()=>{
+ const f=await fixture();
+ try{
+  const def=await f.select('win32');
+  await writeDefinition(def);
+  const content=def.content.replace('<Settings>','<Settings><Hidden>true</Hidden>');
+  await f.select('win32',true,{content});
+  await assert.rejects(installService(def),/SERVICE_DEFINITION_MODIFIED/);
+  assert.equal((await f.commands()).some(call=>call.program==='schtasks'),false);
+  assert.equal(await readFile(def.path,'utf16le'),def.content);
+ }finally{await f.close()}
+});
+
+test('a recognized older windowless launcher can be replaced across release hashes',executableFixtures,async()=>{
+ const f=await fixture();
+ try{
+  const def=await f.select('win32');
+  const old=serviceDefinition('win32',f.home,'C:\\Tools\\node.exe','C:\\Retained\\bin\\moremote-service.js',f.data);
+  const content=old.content.replace(/windows-launcher-[a-f0-9]{16}/,'windows-launcher-0000000000000000');
+  await writeDefinition({...def,content});
+  await f.select('win32',true,{content});
+  await installService(def);
+  assert.equal(await readFile(def.path,'utf16le'),def.content);
+ }finally{await f.close()}
+});
