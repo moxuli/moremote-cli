@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.20 — 2026-12-16
 
 - Recover user-installed commands when a login service starts Paseo. Keep the Windows sign-in PATH and recognize its case variants.
 - Refuse to overwrite customized service definitions during setup or reinstallation.
