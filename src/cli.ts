@@ -11,7 +11,7 @@ import { CloudClient } from './cloud-client.js';
 import { makeOffer,tokenHash,activatePending } from './pairing.js';
 import { runRuntime } from './runtime.js';
 import { requestControl,runtimeHasLiveOwner,withOfflineOwner } from './control.js';
-import { currentDefinition,installService,removeService,stopService,serviceStatus,type ServiceDefinition } from './service.js';
+import { assertServiceRewritable,currentDefinition,installService,removeService,stopService,serviceStatus,type ServiceDefinition } from './service.js';
 import {ensureManaged,packageManaged,packageVersion,queueUpdate,setAutoUpdate,readUpdateState,serviceEntry} from './updater.js';
 import {runSupervisor,stopManagedRuntime} from './supervisor.js';
 import {OperationJournal} from './journal.js';
@@ -64,6 +64,7 @@ async function main(){
  if(action==='status'){const installed=selected?false:await packageManaged();console.log(JSON.stringify({version:VERSION,configured:!!config.target,paseoStartup:paseoStartup(config),cloudEnabled:config.cloudEnabled,apiOrigin:config.apiOrigin||null,pairings:config.pairs.map(p=>({pairId:p.pairId,apiOrigin:p.apiOrigin||config.apiOrigin||null,active:p.active,revokedAt:p.revokedAt||null,expiresAt:p.expiresAt||null})),runtime:await requestControl(dir,'status'),service:await serviceStatus(definition),updates:selected??{enabled:installed,reason:installed?'MANAGED_BOOTSTRAP_REQUIRED':'SOURCE_CHECKOUT_MANUAL'}},null,2));return}
  if(action==='run'){if(runtimeHasLiveOwner(dir))throw Error('CLI_ALREADY_RUNNING');if(process.env.MOREMOTE_MANAGED_CHILD){try{await runRuntime(dir,VERSION)}finally{if(process.connected)process.disconnect()}return}if(selected||await packageManaged()){await ensureManaged(dir);try{process.exitCode=await runSupervisor(dir)}finally{if(process.connected)process.disconnect()}}else await runRuntime(dir,VERSION);return}
  if(action==='stop'){await stopOwned(dir,definition);console.log('MoRemote CLI stopped; official Paseo unchanged.');return}
+ if((action==='setup'||action==='service-install')&&args.yes)await assertServiceRewritable(definition);
  if(action==='setup'){
   let preparedEntry:string|undefined;
   let lingerEnabled:boolean|null=null;

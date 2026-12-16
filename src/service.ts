@@ -7,12 +7,11 @@ import { homedir,userInfo,tmpdir } from 'node:os';
 import { constants,readFileSync } from 'node:fs';
 import { mkdir,readFile,copyFile,unlink,access,lstat,open,rename,link,mkdtemp,rm,realpath } from 'node:fs/promises';
 import {privateDirectory,privateManagedDirectory} from './config.js';
-import {windowsLoginRecoverySettings,windowsLoginRecoveryMigration} from './windows-login-recovery.js';
+import {windowsLoginRecoverySettings,windowsLoginRecoveryMigration,windowsTaskComparison} from './windows-login-recovery.js';
+import {posixDefinition,stockPosixDefinition,xml} from './service-definition.js';
 import {hasCode} from './resources.js';
 import {PACKAGE,exactVersion,updateLock} from './update-state.js';
 const taskName='\\MoRemoteCLI';
-function xml(s:string){return s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&apos;')}
-function systemd(s:string){if(/[\r\n\0]/.test(s))throw Error('INVALID_SERVICE_PATH');return '"'+s.replaceAll('\\','\\\\').replaceAll('"','\\"').replaceAll('%','%%').replaceAll('$',()=> '$$')+'"'}
 function windowsArg(s:string){return '"'+s.replace(/(\\*)"/g,'$1$1\\"').replace(/(\\+)$/,'$1$1')+'"'}
 const windowsLauncherSource=fileURLToPath(new URL('../bin/moremote-windows-service.cs',import.meta.url));
 const windowsServiceOwnerName='moremote-windows-service-owner.cjs';
@@ -57,10 +56,13 @@ async function verifyWindowsLauncher(data:string){
 }
 export interface ServiceDefinition{path:string;content:string;platform:string;entry:string}
 export interface ServiceInstallResult{lingerEnabled:boolean|null}
-export function serviceDefinition(platform:string,home:string,node:string,entry:string,data:string):ServiceDefinition{
+export function serviceDefinition(platform:string,home:string,node:string,entry:string,data:string,env:NodeJS.ProcessEnv=process.env):ServiceDefinition{
  const marker='Managed by moremote-cli; per-user ownership v1; owner='+createHash('sha256').update(data).digest('hex');
- if(platform==='darwin')return {platform,entry,path:join(home,'Library','LaunchAgents','com.moremote.cli.plist'),content:'<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>com.moremote.cli</string><key>Description</key><string>'+marker+'</string><key>ProgramArguments</key><array>'+[node,entry,'run','--data-dir',data].map(s=>'<string>'+xml(s)+'</string>').join('')+'</array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>AbandonProcessGroup</key><true/><key>ProcessType</key><string>Background</string></dict></plist>\n'};
- if(platform==='linux')return {platform,entry,path:join(process.env.XDG_CONFIG_HOME||join(home,'.config'),'systemd','user','moremote-cli.service'),content:'[Unit]\nDescription='+marker+'\n[Service]\nExecStart='+[node,entry,'run','--data-dir',data].map(systemd).join(' ')+'\nKillMode=process\nRestart=on-failure\nRestartSec=5\n[Install]\nWantedBy=default.target\n'};
+ if(platform==='darwin'||platform==='linux'){
+  const path=platform==='darwin'?join(home,'Library','LaunchAgents','com.moremote.cli.plist'):
+   join(env.XDG_CONFIG_HOME||join(home,'.config'),'systemd','user','moremote-cli.service');
+  return {platform,entry,path,content:posixDefinition(platform,marker,[node,entry,'run','--data-dir',data],env)};
+ }
  if(platform==='win32'){
   const action=windowsServiceAction(data,node,[entry,'run','--data-dir',data].map(windowsArg).join(' '));
   return {platform,entry,path:join(data,'moremote-cli-task.xml'),content:'<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><RegistrationInfo><Description>'+marker+'</Description></RegistrationInfo><Triggers><LogonTrigger><UserId>'+xml(userInfo().username)+'</UserId><Enabled>true</Enabled></LogonTrigger></Triggers><Principals><Principal id="CurrentUser"><UserId>'+xml(userInfo().username)+'</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>'+windowsLoginRecoverySettings+'<ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Enabled>true</Enabled></Settings><Actions Context="CurrentUser"><Exec><Command>'+xml(action.command)+'</Command><Arguments>'+xml(action.args)+'</Arguments></Exec></Actions></Task>'};
@@ -116,7 +118,7 @@ async function sameRegistrationPath(actual:string|undefined,expected:string){
    &&await realpath(actual)===await realpath(expected);
  }catch{return false}
 }
-async function registration(def:ServiceDefinition,content:string|undefined):Promise<'registered'|'absent'>{
+async function registration(def:ServiceDefinition,content:string|undefined,checkEdits=false):Promise<'registered'|'absent'>{
  if(def.platform==='darwin'){
   let raw:string;
   try{raw=await command('launchctl',['print','gui/'+process.getuid!()+'/com.moremote.cli'],true)}
@@ -138,11 +140,17 @@ async function registration(def:ServiceDefinition,content:string|undefined):Prom
   const executable=xmlValue(raw,'Command'),args=xmlValue(raw,'Arguments');
   if(!raw.includes(marker(def))||!executable||!args)throw Error('FOREIGN_SERVICE_REGISTRATION');
   const matches=(expected:string)=>executable===xmlValue(expected,'Command')&&args===xmlValue(expected,'Arguments');
-  if(!matches(content??def.content)){
+  let expected=content??def.content;
+  if(!matches(expected)){
    // Scheduler may have committed the action before the matching local
    // record was published. Recognize only the exact deterministic successor.
    const migration=content&&windowsMigration(def,content);
    if(!migration||!matches(migration.target.content))throw Error('FOREIGN_SERVICE_REGISTRATION');
+   expected=migration.target.content;
+  }
+  if(checkEdits&&raw.trim()!==expected){
+   const receipt=await runWindowsScript(windowsTaskComparison(expected));
+   if(receipt.trim()!=='MOREMOTE_TASK_UNCHANGED')throw Error('SERVICE_DEFINITION_MODIFIED');
   }
  }else throw Error('UNSUPPORTED_SERVICE_PLATFORM');
  return 'registered';
@@ -184,6 +192,9 @@ function windowsMigration(def:ServiceDefinition,content:string){
   const target={...def,content:withWindowsAction(current,action.command,action.args)};
   return {legacy,target};
 }
+function runWindowsScript(script:string){
+ return command('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],true,8000);
+}
 export async function migrateWindowsLoginRecovery(def:ServiceDefinition):Promise<void>{
  if(def.platform!=='win32')return;
  await withWindowsTaskLock(def,async()=>{
@@ -194,7 +205,7 @@ export async function migrateWindowsLoginRecovery(def:ServiceDefinition):Promise
   const {legacy,target}=migration;
   await verifyWindowsLauncher(dirname(def.path));
   const script=windowsLoginRecoveryMigration(legacy,target.content);
-  const receipt=await command('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],true,8000);
+  const receipt=await runWindowsScript(script);
   // A later run can finish publishing the record if the native update happened
   // before an interruption. Foreign or customized native tasks return no receipt.
   if(receipt.trim()==='MOREMOTE_TASK_WINDOWLESS')await writeDefinition(target,file.content);
@@ -212,9 +223,9 @@ function requireKnown(status:ServiceStatus){
  if(status.registration==='unknown')throw Error('SERVICE_MANAGER_UNKNOWN');
  if(status.registration==='registered'&&!status.owned)throw Error('FOREIGN_SERVICE_REGISTRATION');
 }
-async function writeDefinition(def:ServiceDefinition,expectedContent?:string){
+async function writeDefinition(def:ServiceDefinition,expectedContent:string|null){
  const original=await ownedFile(def);
- if(expectedContent!==undefined&&original?.content!==expectedContent)throw Error('SERVICE_FILE_CHANGED');
+ if((original?.content??null)!==expectedContent)throw Error('SERVICE_FILE_CHANGED');
  await mkdir(dirname(def.path),{recursive:true,mode:0o700});
  // A crashed migration must not leave an unknown XML file in the state
  // root. Retained versions only inspect the ownership of the managed subtree.
@@ -252,15 +263,41 @@ async function registerWindowsService(def:ServiceDefinition){
  // Never leave the native-import copy present when the retained runtime starts.
  await command('schtasks',['/Run','/TN',taskName]);
 }
+// Check before setup stops the existing service, and again at publication.
+export async function assertServiceRewritable(def:ServiceDefinition){
+ const file=await ownedFile(def);
+ if(!file)return null;
+ const {content}=file;
+ const stock=def.platform==='win32'
+  ? content===def.content||!!windowsMigration(def,content)||stockWindowsLauncher(def,content)
+  : stockPosixDefinition(def.platform,def.content,content);
+ if(!stock)throw Error('SERVICE_DEFINITION_MODIFIED');
+ if(def.platform==='win32')await registration(def,content,true);
+ return content;
+}
+
+function stockWindowsLauncher(def:ServiceDefinition,content:string){
+ const command=xmlValue(content,'Command'),args=xmlValue(content,'Arguments');
+ if(!command||!args)return false;
+ const expected=xmlValue(def.content,'Command')!;
+ const launcher=/(^|[\\/])windows-launcher-[0-9a-f]{16}([\\/]moremote-service\.exe)$/;
+ if(!launcher.test(command)||command.replace(launcher,'')!==expected.replace(launcher,''))return false;
+ const [,node,entry]=args.match(/^"([^"]+)" "([^"]+)" /)??[];
+ return !!node&&win32.isAbsolute(node)&&win32.basename(node).toLowerCase()==='node.exe'
+  &&win32.isAbsolute(entry)&&['moremote-cli.js','moremote-service.js'].includes(win32.basename(entry).toLowerCase())
+  &&args===[node,entry,'run','--data-dir',dirname(def.path)].map(windowsArg).join(' ')
+  &&content===withWindowsAction(def.content,command,args);
+}
 export function installService(def:ServiceDefinition):Promise<ServiceInstallResult>{
  return withWindowsTaskLock(def,()=>installRegistration(def));
 }
 async function installRegistration(def:ServiceDefinition):Promise<ServiceInstallResult>{
  const status=await serviceStatus(def);requireKnown(status);
+ const expected=await assertServiceRewritable(def);
  await access(def.entry);
  if(def.platform==='win32')await verifyWindowsLauncher(dirname(def.path));
  if(status.registration==='registered')await stopRegistration(def);
- await writeDefinition(def);
+ await writeDefinition(def,expected);
  if(def.platform==='darwin'){await command('launchctl',['bootstrap','gui/'+process.getuid!(),def.path]);return {lingerEnabled:null}}
  if(def.platform==='linux'){
   await command('systemctl',['--user','daemon-reload']);

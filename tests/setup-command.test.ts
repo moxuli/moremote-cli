@@ -34,7 +34,7 @@ if(args.includes('show'))console.log('LoadState=not-found\\nFragmentPath=');
  const childEnvironment={...process.env,HOME:f.home,USERPROFILE:f.home,XDG_CONFIG_HOME:join(f.home,'config'),PATH:tools,npm_execpath:npm,PASEO_HOME:f.paseoHome,PASEO_PASSWORD:'',SETUP_LOG:log};
  const child=spawn(process.execPath,['--import','tsx','src/cli.ts','setup','--yes','--data-dir',f.state],{cwd:new URL('..',import.meta.url),env:childEnvironment,stdio:['ignore','pipe','pipe']});
  let output='',error='';child.stdout.on('data',chunk=>{output+=chunk});child.stderr.on('data',chunk=>{error+=chunk});const [code]=await once(child,'exit');assert.equal(code,0,error);
- const definition=serviceDefinition(process.platform,f.home,process.execPath,expected,f.state);
+ const definition=serviceDefinition(process.platform,f.home,process.execPath,expected,f.state,childEnvironment);
  const servicePath=process.platform==='linux'?join(childEnvironment.XDG_CONFIG_HOME,'systemd','user','moremote-cli.service'):definition.path;
  assert.equal(await readFile(servicePath,'utf8'),definition.content);
  const commands=(await readFile(log,'utf8')).trim().split('\n').map(line=>JSON.parse(line) as unknown);
@@ -43,4 +43,29 @@ if(args.includes('show'))console.log('LoadState=not-found\\nFragmentPath=');
  if(managed){assert.equal(readUpdateState(f.state)?.enabled,false);assert.equal(await readFile(join(f.state,'managed','update.json'),'utf8'),updateBefore)}
  assert.doesNotMatch(output,/rootKey|enrollmentToken|hostToken/);assert.doesNotMatch(error,/rootKey|enrollmentToken|hostToken/);
  await f.verifyOfficial();
+});
+
+test('explicit installers keep an edited service running and reject before writing configuration', nativeFixture, async t=>{
+ const f=await enrollmentFixture(t);
+ const tools=join(f.home,'tools'),log=join(f.home,'mutated');
+ await mkdir(tools,{mode:0o700});
+ const env={...process.env,HOME:f.home,USERPROFILE:f.home,XDG_CONFIG_HOME:join(f.home,'config'),PATH:tools,PASEO_HOME:f.paseoHome};
+ const def=serviceDefinition(process.platform,f.home,process.execPath,'/old/cli.js',f.state,env);
+ await mkdir(join(def.path,'..'),{recursive:true});
+ const custom=def.content.replace('moremote-sha256','customized');
+ await writeFile(def.path,custom);
+ for(const command of ['systemctl','launchctl']){
+  await writeFile(join(tools,command),`#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(log)}, 'mutated'); process.exit(2);`,{mode:0o700});
+ }
+ const config=await loadConfig(f.state);
+ for(const action of ['setup','service-install']){
+  const child=spawn(process.execPath,['--import','tsx','src/cli.ts',action,'--yes','--data-dir',f.state],{cwd:new URL('..',import.meta.url),env,stdio:['ignore','pipe','pipe']});
+  let error='';child.stderr.on('data',chunk=>{error+=chunk});
+  assert.deepEqual(await once(child,'close'),[1,null]);
+  assert.match(error,/SERVICE_DEFINITION_MODIFIED/);
+  assert.ok(!error.includes(f.home));
+  assert.equal(await readFile(def.path,'utf8'),custom);
+  await assert.rejects(readFile(log),{code:'ENOENT'});
+  assert.deepEqual(await loadConfig(f.state),config);
+ }
 });

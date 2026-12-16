@@ -154,6 +154,34 @@ activity/widget provider registration or discovery command remains.
 
 ## Service resources
 
+On macOS and Linux, explicit installation stores absolute installer PATH
+entries in the private job variable `MOREMOTE_INSTALL_PATH`. It skips npm
+project bin directories, empty and relative entries and control characters.
+A snapshot over 32 KiB is omitted. The variable does not replace the service
+manager's PATH. Managed updates do not need to rewrite an existing job.
+
+Only a local launch attempt reads the login PATH. A noninteractive login
+shell runs a fixed command with a 2.5-second deadline and a 32 KiB result
+limit. Startup files can run their normal login commands. Use a login file
+for custom version managers. Interactive-only settings may be absent.
+The companion ignores banners and other exports. It keeps successful
+results for up to two minutes and failures for 30 seconds in that startup
+phase. If the probe fails it still uses the inherited PATH, Node, npm
+prefixes, the snapshot and common user and system bins. Existing launcher
+choices in PATH, beside Node and in configured npm prefixes take precedence.
+
+Windows retains the interactive user's inherited PATH. Search handles
+`Path` and `PATH` as one variable and includes per-user npm, local and Cargo
+directories. Sign-in tasks can inherit an older environment until a new
+sign-in. No login shell or arbitrary command script runs on Windows.
+
+Explicit reinstallation accepts recognized stock definitions. Extra keys,
+unrecognized templates and changed snapshots cause
+`SERVICE_DEFINITION_MODIFIED`. Keep a backup of the edited file or task
+and restore its generated form before retrying. An edited registration can
+still be stopped using the normal ownership checks.
+
+
 Activity title support has no new config toggle. While existing local enrollment
 owns its daemon lock, it publishes a nonsecret private file at
 `<home>/.moremote-cli-activity/<sha256(UTF8 daemonServerId)>/capabilities.json`.

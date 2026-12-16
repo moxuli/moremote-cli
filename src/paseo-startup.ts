@@ -3,6 +3,7 @@ import { accessSync, constants, lstatSync, readFileSync, realpathSync } from 'no
 import { homedir, uptime } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { createPathResolver, inheritedPath, mergePath } from './service-path.js';
 import { paseoStartup, type Config } from './config.js';
 
 export interface PaseoLauncher {
@@ -207,11 +208,21 @@ function readNpmrcPrefix(rcPath: string, home: string, env: NodeJS.ProcessEnv): 
   return null;
 }
 
+function npmPrefixes(env: NodeJS.ProcessEnv, home: string) {
+  return [
+    env.npm_config_prefix || env.NPM_CONFIG_PREFIX,
+    readNpmrcPrefix(env.NPM_CONFIG_USERCONFIG || join(home, '.npmrc'), home, env),
+    env.NPM_CONFIG_GLOBALCONFIG && readNpmrcPrefix(env.NPM_CONFIG_GLOBALCONFIG, home, env),
+  ].filter((dir): dir is string => !!dir);
+}
+
 export function resolvePaseoLauncher(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   execPath: string = process.execPath,
   home: string = homedir(),
+  extraPath?: string,
+  prefixes = npmPrefixes(env, home),
 ): PaseoLauncher | null {
   const dirs: string[] = [];
   const seen = new Set<string>();
@@ -223,20 +234,16 @@ export function resolvePaseoLauncher(
       dirs.push(resolved);
     }
   };
-  const pushPrefix = (prefix: string | null | undefined) => {
-    if (!prefix) return;
-    pushDir(platform === 'win32' ? prefix : join(prefix, 'bin'));
-    pushDir(prefix);
-  };
-
-  for (const part of (env.PATH ?? '').split(delimiter)) {
-    if (part) pushDir(part);
-  }
+  for (const part of (inheritedPath(env, platform) ?? '').split(platform === 'win32' ? ';' : ':')) pushDir(part);
   pushDir(dirname(execPath));
-  pushPrefix(env.npm_config_prefix || env.NPM_CONFIG_PREFIX);
-  pushPrefix(readNpmrcPrefix(env.NPM_CONFIG_USERCONFIG || join(home, '.npmrc'), home, env));
-  if (env.NPM_CONFIG_GLOBALCONFIG) pushPrefix(readNpmrcPrefix(env.NPM_CONFIG_GLOBALCONFIG, home, env));
+  for (const prefix of prefixes) {
+    if (platform !== 'win32') pushDir(join(prefix, 'bin'));
+    pushDir(prefix);
+  }
 
+  // Keep an explicit PATH, the retained Node sibling and npm prefixes ahead
+  // of tools discovered through the service's additional directories.
+  for (const part of extraPath?.split(platform === 'win32' ? ';' : ':') ?? []) pushDir(part);
   if (platform === 'win32') {
     pushDir(join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'npm'));
     pushDir(join(home, '.local', 'bin'));
@@ -314,25 +321,38 @@ export async function spawnPaseoStart(
     home?: string;
     timeoutMs?: number;
     systemDirs?: readonly string[];
+    resolvePath?: ReturnType<typeof createPathResolver>;
+    pathTimeoutMs?: number;
+    isAlive?: (home: string) => boolean;
   } = {},
 ): Promise<PaseoStartResult> {
   if (signal?.aborted) return { ok: false, code: 'PASEO_START_ABORTED' };
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const execPath = options.execPath ?? process.execPath;
-  const launcher = resolvePaseoLauncher(env, platform, execPath, options.home);
+  const home = options.home ?? homedir();
+  const path = await (options.resolvePath ?? createPathResolver())(env, platform, home, signal, options.pathTimeoutMs);
+  if (signal?.aborted) return { ok: false, code: 'PASEO_START_ABORTED' };
+  const inherited = mergePath(platform, inheritedPath(env, platform));
+  const prefixes = npmPrefixes(env, home);
+  const launcher = resolvePaseoLauncher({ ...env, PATH: inherited }, platform, execPath, home, path, prefixes);
   if (!launcher) return { ok: false, code: 'PASEO_CLI_NOT_FOUND' };
 
   const nodeBin = dirname(execPath);
-  const pathParts = (env.PATH ?? '').split(delimiter).filter(Boolean);
-  const nextPath = pathParts.includes(nodeBin) ? env.PATH : [nodeBin, ...pathParts].join(delimiter);
-  const childEnv: NodeJS.ProcessEnv = { ...env, ...launcher.env, PATH: nextPath, PASEO_HOME: paseoHome };
+  const childEnv: NodeJS.ProcessEnv = { ...env, ...launcher.env, PASEO_HOME: paseoHome };
+  delete childEnv.MOREMOTE_INSTALL_PATH;
+  if (platform === 'win32') {
+    for (const key of Object.keys(childEnv)) if (key.toUpperCase() === 'PATH') delete childEnv[key];
+  }
+  const bins = prefixes.map(prefix => platform === 'win32' ? prefix : join(prefix, 'bin'));
+  const includeNode = !inherited.split(delimiter).includes(nodeBin);
+  childEnv.PATH = mergePath(platform, includeNode ? nodeBin : undefined, inherited, ...bins, path);
   const baseArgs = [...launcher.argsPrefix, 'daemon', 'start', '--home', paseoHome, '--timeout', START_TIMEOUT_SECONDS];
 
   let command = launcher.command;
   let args = baseArgs;
   if (platform === 'linux' && env.INVOCATION_ID) {
-    const systemdRun = resolveSystemdRun(env, options.systemDirs);
+    const systemdRun = resolveSystemdRun({ PATH: inherited }, options.systemDirs);
     if (!systemdRun) return { ok: false, code: 'PASEO_ISOLATION_UNAVAILABLE' };
     const noExpand = systemdRunSupportsNoExpand(systemdRun);
     if (!noExpand && [launcher.command, ...baseArgs].some(part => part.includes('$'))) {
@@ -351,6 +371,9 @@ export async function spawnPaseoStart(
     ];
   }
 
+  // A supervisor may have appeared during login or the systemd capability probe.
+  if (signal?.aborted) return { ok: false, code: 'PASEO_START_ABORTED' };
+  if (options.isAlive?.(paseoHome)) return { ok: false, code: 'PASEO_ALREADY_RUNNING' };
   return new Promise<PaseoStartResult>(resolvePromise => {
     let settled = false;
     let outputBytes = 0;
@@ -422,8 +445,10 @@ export class PaseoStartup {
   async run(readConfig: () => Promise<Config>, signal: AbortSignal, onStarted: () => void) {
     const cancelled = AbortSignal.any([signal, this.connected.signal]);
     const wait = this.options.wait ?? ((ms, stop) => sleep(ms, undefined, { signal: stop }));
-    const start = this.options.startDaemon ?? spawnPaseoStart;
     const alive = this.options.isAlive ?? isPaseoPidAlive;
+    const resolvePath = createPathResolver();
+    const start = this.options.startDaemon ?? ((home, signal) =>
+      spawnPaseoStart(home, signal, { resolvePath, isAlive: alive }));
     let delay = 10_000;
     while (!cancelled.aborted) {
       try {
@@ -438,6 +463,11 @@ export class PaseoStartup {
         const result = await start(config.paseoHome, cancelled);
         if (cancelled.aborted) return;
         this.lastCode = result.code;
+        if (result.code === 'PASEO_ALREADY_RUNNING') {
+          this.state = 'idle';
+          this.lastCode = null;
+          return;
+        }
         if (result.ok) {
           this.state = 'started';
           onStarted();

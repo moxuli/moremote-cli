@@ -42,6 +42,20 @@ preserves the selected host and phone pairings. Use `companion` to restore
 the default. Explicit targets always use external startup. The companion's
 login service requires a user session on macOS and Windows.
 
+### Tools installed for your account
+
+When a macOS or Linux login service needs to start Paseo, it checks your
+login shell's PATH, the PATH saved at service installation and common tool
+directories. Put custom directories in a login file such as `.zprofile`
+for zsh. A change takes effect the next time the companion starts Paseo.
+An existing daemon keeps its environment. Windows uses the sign-in task's
+environment and common user directories.
+
+If `setup --yes` or `service-install --yes` reports
+`SERVICE_DEFINITION_MODIFIED`, the existing definition has been left
+in place. Review and back up local edits before restoring the generated
+definition. See [service configuration](docs/configuration.md#service-resources).
+
 ## Build and foreground use
 
 Requires Node **24.13.0 or later on Node 24** and npm. Dependency installation and builds do not register a service; only explicit lifecycle commands do.

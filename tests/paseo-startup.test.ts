@@ -250,7 +250,7 @@ fs.writeFileSync(${JSON.stringify(systemdLog)}, JSON.stringify(args));
     const dollarHome = join(root, '${MR_SLOT}');
     await mkdir(dollarHome);
     const linuxRes = await spawnPaseoStart(dollarHome, undefined, {
-      env: { PATH: binDir, INVOCATION_ID: '1234567890abcdef', MR_SLOT: 'other' },
+      env: { PATH: binDir, SHELL: '/bin/false', INVOCATION_ID: '1234567890abcdef', MR_SLOT: 'other' },
       platform: 'linux',
     });
     assert.deepEqual(linuxRes, { ok: true, code: null });
@@ -280,7 +280,7 @@ require('node:fs').writeFileSync(${JSON.stringify(injectedMarker)}, 'ran');
       { mode: 0o755 },
     );
     const unsafeDollar = await spawnPaseoStart(dollarHome, undefined, {
-      env: { PATH: binDir, INVOCATION_ID: '1234567890abcdef', MR_SLOT: 'other' },
+      env: { PATH: binDir, SHELL: '/bin/false', INVOCATION_ID: '1234567890abcdef', MR_SLOT: 'other' },
       platform: 'linux',
     });
     assert.deepEqual(unsafeDollar, { ok: false, code: 'PASEO_ISOLATION_UNAVAILABLE' });
@@ -299,7 +299,7 @@ require('node:fs').writeFileSync(${JSON.stringify(unisolatedFlag)}, 'ran');
       { mode: 0o755 },
     );
     const refused = await spawnPaseoStart(trickyHome, undefined, {
-      env: { PATH: isolatedBin, INVOCATION_ID: '1234567890abcdef' },
+      env: { PATH: isolatedBin, SHELL: '/bin/false', INVOCATION_ID: '1234567890abcdef' },
       platform: 'linux',
       systemDirs: [],
     });
