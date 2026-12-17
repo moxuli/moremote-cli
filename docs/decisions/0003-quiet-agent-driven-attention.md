@@ -1,7 +1,8 @@
 # 0003. Quiet attention for agent-driven work
 
 Status: accepted by the owner on 2026-12-13, shipped in 0.1.17. Items 3 and 4 are
-superseded by [decision 0004](0004-bot-grace-period-attention.md).
+superseded by [decision 0004](0004-bot-grace-period-attention.md). Item 1's workspace-root
+exception is superseded by [decision 0005](0005-subagents-never-alert.md).
 
 ## Context
 

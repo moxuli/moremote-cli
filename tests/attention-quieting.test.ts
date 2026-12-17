@@ -67,14 +67,15 @@ test("cell: the Bot's own conversation, user-started turn: everything alerts",as
  await cells(bot,()=>reads([],byUser),row(DELIVER,DELIVER),'user talks to the Bot');
 });
 
-test('cell: a hidden child whose parent is not a Bot never alerts',async()=>{
+test('cell: a child whose parent is not a Bot never alerts, in any workspace',async()=>{
  const unplaced=agent('synthetic-unplaced');
  const child=(workspaceId?:string,parentId='synthetic-parent')=>agent('synthetic-child',{labels:{'paseo.parent-agent-id':parentId},...(workspaceId?{workspaceId}:{})});
  await cells(child('w1'),()=>reads([parent],byUser),row(DROP,DROP),'same workspace as its parent');
  await cells(child(),()=>reads([parent],null),row(DROP,DROP),'own workspace unknown');
  await cells(child('w2','synthetic-unplaced'),()=>reads([unplaced],null),row(DROP,DROP),'parent workspace unknown');
  await cells(child('w2','synthetic-missing'),()=>reads([],null),row(DROP,DROP),'parent not on this host');
- await cells(child('w2'),()=>reads([parent],null),row(DELIVER,DELIVER),'a different known workspace is a root');
+ await cells(child('w2'),()=>reads([parent],null),row(DROP,DROP),'its own workspace: listed, still quiet (decision 0005)');
+ await cells(child('w2'),()=>reads([parent],byUser),row(DROP,DROP),'its own workspace, owner-started turn');
  const failing:QuietReads={async agent(){throw Error('READ_FAILED')},async turnStarter(){return null}};
  assert.deepEqual(await classify(child('w1'),'finished',failing,now),DELIVER,'a failed read never holds back');
 });

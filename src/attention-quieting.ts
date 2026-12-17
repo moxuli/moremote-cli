@@ -90,10 +90,10 @@ export async function classify(agent:AgentSnapshotPayload,kind:AttentionKind,rea
  try{
   const parentId=label(agent,PARENT);
   if(parentId){
-   // The sidebar lists a delegated child only when both workspaces are known and differ.
+   // Decision 0005: a delegated conversation reports to the agent that created it, in any
+   // workspace. Only a Bot's helper can still reach the owner, through the Bot's rules.
    const parent=await reads.agent(parentId);
-   const own=nonempty(agent.workspaceId), theirs=nonempty(parent?.workspaceId);
-   if(!own||!theirs||own===theirs)return parent&&label(parent,BOT)?await helper(agent,parent,kind,reads,clock):DROP;
+   return parent&&label(parent,BOT)?await helper(agent,parent,kind,reads,clock):DROP;
   }
   // A Bot's own conversation always alerts: its wake completion is the one summary.
   const supervisor=label(agent,SUPERVISOR);
