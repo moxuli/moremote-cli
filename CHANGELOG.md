@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.21 — 2026-12-18
+
+- Never alert for a sub-agent, including one running in its own workspace: a conversation another agent created reports to that agent, so its completion, error, question and permission no longer reach the phone. A Bot's helper still reaches the owner through the Bot's rules.
+
 ## 0.1.20 — 2026-12-16
 
 - Recover user-installed commands when a login service starts Paseo. Keep the Windows sign-in PATH and recognize its case variants.
