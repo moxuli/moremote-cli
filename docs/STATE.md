@@ -1,5 +1,9 @@
 # Project state
 
+Unreleased. [Host connection codes](specs/01-architecture.md#host-connection-codes)
+combine the running daemon's relay with Tailscale and explicitly selected
+LAN routes. No new cloud API or migration is required.
+
 2026-12-18 follow-up. Coalesce new terminal turns with alert acknowledgements and retry lost discovery separately. Two regression cases failed on 974257b and a third on the initial fix. `npm run check` passed type checking, all 381 tests and compilation. No npm release.
 
 2026-12-18 candidate. Cache registration hints and encrypted interest across display changes. Honor pair sleep, monthly reset and rate-limit backoff without replaying actions. Typecheck and build passed. All 378 tests passed across the check and a targeted retry of five permission fixtures with umask 022. No package published.

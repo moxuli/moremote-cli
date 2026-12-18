@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show one private Paseo host QR and link with available Tailscale routes and an optional LAN hostname. The app verifies direct routes against a private, 15-minute address record. Manual notification pairing is unchanged.
+
 - Coalesce late Live Activity discovery with the completion alert. Ignore churn in older finished conversations when deciding whether to recheck a missing registration.
 
 - Cache registration hints and encrypted interest across display changes. Honor pair sleep, monthly reset and rate-limit backoff without replaying actions.

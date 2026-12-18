@@ -77,6 +77,33 @@ Never log complete pairing links, user prompts, tool output, filesystem paths,
 model credentials or private keys. A redacted diagnostic is explicit and includes
 versions, capabilities, connection stages and error codes, not hidden user data.
 
+### Host connection codes
+
+The private terminal command `host-code` reads the local daemon's status
+and pairing offer on a single official SDK connection. The authenticated
+server identity, any saved identity pin, status identity and offer identity
+must agree. Only an affirmative live password status permits code generation.
+No notification enrollment or credential upload occurs. For direct routes
+the command atomically replaces a private address list at
+`~/.moremote/host-code-routes.json` with v=1, serverId, issuedAtMs and direct.
+This non-secret record has no key, password or pairing link. The phone must
+read it over the authenticated daemon session, require the same server identity
+and route list, and accept it only for 15 minutes. Single-relay offers do not
+depend on this file.
+
+The QR encodes the same HTTPS URL as the accompanying link. Its `#offer=`
+fragment contains unpadded base64url UTF-8 JSON. The standard Paseo v2 fields
+are preserved, including the security floor. An optional `direct` array adds
+up to eight unique routes with `host`, integer `port` and boolean `useTLS`.
+A reader using only the upstream schema retains the relay. The link has no
+password and is still a reusable credential, with no cloud enrollment expiry.
+
+Discover active Tailscale IPv4 endpoints or a matching HTTPS Serve root
+handler for this device on port 443. Require one if requested. Include
+a Bonjour hostname ending in `.local` only with explicit LAN opt-in and
+only for an active RFC 1918 listener. Never embed a fixed LAN address. Skip waiting listeners. These checks describe the computer's
+current configuration. The phone still verifies reachability and identity.
+
 ## Event-driven cloud delivery
 
 During steady-state idle, the companion makes no Cloudflare calls to look for

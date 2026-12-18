@@ -24,6 +24,29 @@ packages, pairs/custom origin and the independent auto-update opt-out.
 never enabled success or an older-package fallback. Nothing patches/upgrades/stops
 official Paseo or global tools.
 
+## One-time host code
+
+`~/.moremote/host-code-routes.json` is a private, atomic list of addresses
+issued for direct access (version, server ID, timestamp, direct endpoints).
+It has a 15-minute verification window. No password or pairing credential is stored.
+
+`host-code [--lan] [--tailscale]` reads the running local daemon selected by
+the configured Paseo home. An explicit target must match its listener.
+It accepts the standard `--data-dir` location. The options affect only this
+invocation and add no persistent configuration fields. An installed frontend handles this
+operation itself even when the background package is older.
+When available on the absolute search path, the Tailscale CLI supplies local
+device and Serve state with bounded read-only JSON commands.
+
+- `PASEO_PASSWORD_REQUIRED` requires interactive `paseo daemon set-password`.
+- `UPGRADE_PASEO_FOR_PASSWORD_STATUS` means the daemon could not attest to a password.
+- `ENABLE_PASEO_RELAY` requires enabling the computer's relay.
+- `PRIVATE_LAN_LISTENER_REQUIRED` requires an active RFC 1918 listener.
+- `PRIVATE_LAN_NAME_REQUIRED` requires a single-label Bonjour hostname.
+- `TAILSCALE_LISTENER_OR_SERVE_REQUIRED` requires an active Tailscale listener
+  or a private Tailscale Serve HTTPS proxy for the same daemon.
+- `PRIVATE_TERMINAL_REQUIRED` means stdout is redirected.
+
 ## Selecting the Paseo startup owner
 
 `configure --paseo-startup companion|external` sets the optional schema-1

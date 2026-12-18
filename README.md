@@ -71,6 +71,26 @@ node bin/moremote-cli.js run
 
 The example endpoint is synthetic. Omit `--target` to use the official `paseo.pid` listen address under `PASEO_HOME` (otherwise the platform home’s `.paseo`). Auth follows the official CLI: target password, then `PASEO_PASSWORD`, otherwise a rotating local credential only when the selected target exactly matches the pid listen address after official normalization. Credentials are never printed or uploaded. The companion never upgrades Paseo.
 
+## Add a computer in MoRemote
+
+Run `moremote-cli host-code` in a private terminal on the computer running
+Paseo. Use a release with this command and a daemon that reports its password
+status (for example Paseo 0.21.6). Enable the daemon's relay, set a password
+interactively with `paseo daemon set-password`, and keep the password separate.
+Scan the QR or paste the same private link in MoRemote. Never put either in
+chat, logs or screenshots. The command refuses redirected output.
+
+The code includes the relay and any available Tailscale route to this daemon.
+For Tailscale Serve, enable MagicDNS and HTTPS, allow the device's exact DNS
+name in Paseo, and proxy HTTPS port 443 to the local Paseo listener. Keep
+Funnel off. Use `--tailscale` to require a Tailscale route.
+Use `--lan` only on a trusted private network after binding an additional
+private IPv4 listener. The QR uses its Bonjour hostname ending in `.local`. LAN traffic travels in cleartext. A requested route
+that cannot be found stops generation. Direct routes are checked against
+the current private address list on the computer. Scan within 15 minutes
+and regenerate the code if the routes change. The command never changes listeners,
+starts services or enables notifications.
+
 ## Connect once through official Paseo
 
 Single-pairing setup requires **MoRemote CLI0.1.4 or later**. Update an older
@@ -101,7 +121,7 @@ Existing installations keep their configured API origin, including
 offers remain unchanged; both domains must serve the same notification backend
 directly, without an HTTP redirect or another pairing.
 
-Pair the computer **only in official Paseo**. A compatible MoRemote app uses
+Use the same Paseo host code for this setup. A compatible MoRemote app uses
 that already authenticated connection's ordinary file channel to discover the
 optional CLI and enroll its own phone automatically, even before a workspace
 exists. There is no second QR, paste field, terminal, hidden workspace or relay.

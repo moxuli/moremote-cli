@@ -20,7 +20,9 @@ async function main(){
  // A retained selected runtime can predate setup. The current capability-owning
  // package must handle that explicit migration instead of forwarding to old code.
  const currentSetup=action==='setup'&&currentPackage.moremote?.localEnrollment===1;
- if(state&&!process.env.MOREMOTE_MANAGED_CHILD){
+ // A fresh package can show a host code even if the background runtime predates it.
+ // This read-only command never takes ownership of the running service.
+ if(state&&action!=='host-code'&&!process.env.MOREMOTE_MANAGED_CHILD){
   const entry=await managedEntry(resolve(dir),state.active);
   const selectedPackage=currentSetup?JSON.parse(await readFile(join(dirname(dirname(entry)),'package.json'),'utf8')):undefined;
   const selectedSetup=selectedPackage?.moremote?.localEnrollment===1&&selectedPackage.moremote.configBytes>=currentPackage.moremote.configBytes;

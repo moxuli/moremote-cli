@@ -26,6 +26,7 @@ Usage: moremote-cli <command> [options]
             [--paseo-home <directory>] [--allow-loopback-http]
             [--paseo-startup companion|external]
   check [--connect]       Redacted local checks; --connect is read-only
+  host-code [--lan] [--tailscale]  Show a private Paseo QR and link in this terminal
   pair [--json]           Expert-only private one-phone offer and activation
   run                     Foreground Paseo observer and push delivery
   status                  Redacted runtime/config/owned-service/update state
@@ -44,7 +45,7 @@ the companion reconnects without starting, stopping or upgrading Paseo.
 `;
 const versionOnly=process.argv.length===3&&process.argv[2]==='--version';
 const supportedNode=Number(process.versions.node.split('.')[0])===24&&Number(process.versions.node.split('.')[1])>=13;
-const parsed=(()=>{try{return parseArgs({args:versionOnly?[]:process.argv.slice(2),allowPositionals:true,options:{help:{type:'boolean'},version:{type:'string'},'data-dir':{type:'string'},target:{type:'string'},'paseo-home':{type:'string'},'paseo-startup':{type:'string'},'api-origin':{type:'string'},'cloud-on':{type:'boolean'},'allow-loopback-http':{type:'boolean'},connect:{type:'boolean'},json:{type:'boolean'},yes:{type:'boolean'},purge:{type:'boolean'},enable:{type:'boolean'},disable:{type:'boolean'},'pair-id':{type:'string'}}})}catch{console.error('INVALID_ARGUMENTS');process.exit(1)}})();
+const parsed=(()=>{try{return parseArgs({args:versionOnly?[]:process.argv.slice(2),allowPositionals:true,options:{help:{type:'boolean'},version:{type:'string'},'data-dir':{type:'string'},target:{type:'string'},'paseo-home':{type:'string'},'paseo-startup':{type:'string'},'api-origin':{type:'string'},'cloud-on':{type:'boolean'},'allow-loopback-http':{type:'boolean'},connect:{type:'boolean'},json:{type:'boolean'},lan:{type:'boolean'},tailscale:{type:'boolean'},yes:{type:'boolean'},purge:{type:'boolean'},enable:{type:'boolean'},disable:{type:'boolean'},'pair-id':{type:'string'}}})}catch{console.error('INVALID_ARGUMENTS');process.exit(1)}})();
 const args=parsed.values;const action=parsed.positionals[0];
 async function stopped(dir:string){if(await requestControl(dir,'status'))throw Error('STOP_CLI_BEFORE_CONFIGURATION')}
 async function stopOwned(dir:string,definition:ServiceDefinition){await stopService(definition);await stopManagedRuntime(dir)}
@@ -52,6 +53,12 @@ async function main(){
  if(args.help||!action){console.log(HELP);return}if(action==='version'){console.log(VERSION);return}
  if(action!=='check'&&!supportedNode)throw Error('NODE_24_13_REQUIRED');
  if(args['paseo-startup']!==undefined&&action!=='configure')throw Error('INVALID_ARGUMENTS');
+ if(action==='host-code'){
+  if(parsed.positionals.length!==1||Object.keys(args).some(key=>!['lan','tailscale','data-dir'].includes(key)))throw Error('INVALID_ARGUMENTS');
+  const {showHostCode}=await import('./host-code.js');
+  return showHostCode(await loadConfig(resolve(args['data-dir']||dataDirectory())),{lan:args.lan,tailscale:args.tailscale});
+ }
+ if(args.lan||args.tailscale)throw Error('INVALID_ARGUMENTS');
  const dir=resolve(args['data-dir']||dataDirectory());const config=await loadConfig(dir);const definition=currentDefinition(fileURLToPath(new URL('../bin/moremote-cli.js',import.meta.url)),dir);
  const createsState = ['run','setup','configure','pair','service-install','update','auto-update'].includes(action);
  const revoking = action==='cloud-disable' || action==='unpair';
