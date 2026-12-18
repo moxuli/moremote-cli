@@ -76,7 +76,10 @@ export async function runRuntime(dir:string,version?:string){
  const statePublisher=new NotificationStatePublisher();const livePublisher=new LiveActivityPublisher(journal);
  let checkedCatalogRetirements=false;
  const historicalRecoveryAt=new Map<string,number>();
- const displays=new Map<string,{terminal?:string;checkedAt:number;key:string|undefined;sent:string|undefined;interest:LiveInterest|undefined;previews:boolean;v2:boolean}>();
+ const displays=new Map<string,{
+  terminal?:ReadonlySet<string>;recheckAt?:number;lookupPending?:boolean;checkedAt:number;key?:string;sent?:string;
+  interest?:LiveInterest;previews:boolean;v2:boolean;
+ }>();
  const retryStates=new Map<string,CloudRetryState>(),pairRetries=new Map<string,CloudRetryState>();const pollOrigins=new Set<string>();
  process.once('SIGINT',stop);process.once('SIGTERM',stop);
  // This lane only starts the local daemon. Relay control and mutation admission
@@ -164,6 +167,7 @@ export async function runRuntime(dir:string,version?:string){
  const pending=journal.attention(pair.pairId,now).length>0;
  let display=displays.get(pair.pairId);
  if(display){
+  if(display.lookupPending&&cloud.liveActive===undefined)cloud.liveActive=true;
   cloud.notificationPreviews=display.previews;cloud.liveActivityV2=display.v2;cloud.liveActivityInterest=display.interest;
  }
  let detailsCurrent=false;let allowUngatedRequests=false;
@@ -182,11 +186,22 @@ export async function runRuntime(dir:string,version?:string){
   display.interest=cloud.liveActivityInterest=undefined;display.checkedAt=0;
  }
  const changed=observation&&observation.key!==display?.key;
- // A completion with no alert to piggyback may be the last transition.
- const soleFinish=!pending&&observation&&observation.terminal!=='[]'&&observation.terminal!==display?.terminal;
- if((pending&&!display)||changed&&(observation.present||display?.interest||display?.checkedAt===0)||cloud.liveActive!==undefined){
+ // The directory often reports a finish before its notification reaches the
+ // outbox. Give that POST a chance to answer discovery. A newer finish does
+ // not push the deadline out, and a quiet daemon still wakes next local cycle.
+ const previous=display?.terminal;
+ const newFinish=changed&&[...observation.terminal].some(turn=>!previous?.has(turn));
+ const staleWork=changed&&observation.active&&display&&now-display.checkedAt>=300_000;
+ // A receipt can precede the first directory. Treat that as an empty
+ // history. Older V2 relays may omit the hint even after an alert POST.
+ if(display&&!display.interest&&(newFinish||(pending&&staleWork)))display.recheckAt??=now+750;
+ const fallback=observation&&display?.recheckAt!==undefined&&now>=display.recheckAt;
+ const cold=!display&&(pending||observation?.present);
+ const refresh=cloud.liveActive===undefined&&!display?.interest&&
+  (cold||display?.checkedAt===0||(!pending&&(fallback||(staleWork&&!newFinish))));
+ if(refresh||(changed&&display)||cloud.liveActive!==undefined){
   try{
-   if(cloud.liveActive===undefined&&!display?.interest&&(!display||soleFinish||now-display.checkedAt>=300_000)){
+   if(refresh){
     await cloud.pair();
     // Prior V2 relays expose no active bit. One bounded compatibility read
     // per cold/expired hint keeps display delivery working during rollback.
@@ -194,9 +209,14 @@ export async function runRuntime(dir:string,version?:string){
    }
    if(cloud.sleeping)continue;
    if(cloud.liveActive===false)cloud.liveActivityInterest=undefined;
-   if(cloud.liveActive===true&&!cloud.liveActivityInterest)await cloud.discoverLiveActivity();
-   display={key:observation?.key,terminal:observation?.terminal,sent:display?.interest===cloud.liveActivityInterest?display?.sent:undefined,
-    checkedAt:cloud.liveActive!==undefined||!display||soleFinish||now-display.checkedAt>=300_000?now:display.checkedAt,
+   if(cloud.liveActive===true&&!cloud.liveActivityInterest){
+    if(display)display.lookupPending=true;
+    await cloud.discoverLiveActivity();
+   }
+   const checked=refresh||cloud.liveActive!==undefined;
+   display={key:observation?.key,terminal:observation?.terminal??display?.terminal,
+    sent:display?.interest===cloud.liveActivityInterest?display?.sent:undefined,
+    checkedAt:checked?now:display?.checkedAt??now,recheckAt:checked?undefined:display?.recheckAt,
     interest:cloud.liveActivityInterest,previews:cloud.notificationPreviews,v2:cloud.liveActivityV2};
    displays.set(pair.pairId,display);
   }catch(error){
@@ -216,9 +236,15 @@ export async function runRuntime(dir:string,version?:string){
  if(pending||update)try{
   const recovering=!!update&&!!interest&&livePublisher.hasUnacknowledged(pair.pairId,interest.registrationId);
   const registrationChanged=await publishEvents(pair,cloud,journal,livePublisher,update,detailsCurrent,allowUngatedRequests);
+  if(display&&cloud.liveActive!==undefined){
+   display.checkedAt=Date.now();
+   display.recheckAt=undefined;
+  }
   if(!update&&cloud.liveActive===true&&!interest&&observation){
-   // The phone registered after our negative hint. Do not lose a sole finish.
+   // The alert ACK is durable. Retry only discovery if its response is lost.
+   if(display)display.lookupPending=true;
    await cloud.discoverLiveActivity();
+   if(display)display.lookupPending=false;
    if(cloud.liveActivityInterest){
     display={key:observation.key,terminal:observation.terminal,sent:undefined,checkedAt:now,interest:cloud.liveActivityInterest,
      previews:cloud.notificationPreviews,v2:cloud.liveActivityV2};
@@ -235,6 +261,7 @@ export async function runRuntime(dir:string,version?:string){
     display.checkedAt=0;
     if(cloud.liveActive!==false)display.interest=await cloud.discoverLiveActivity();
     display.key=observation?.key;
+    display.checkedAt=Date.now();
     if(display.interest&&display.interest.registrationId!==interest?.registrationId){
      if(await publishEvents(pair,cloud,journal,livePublisher,update,detailsCurrent,allowUngatedRequests))display.interest=undefined;
     }else display.interest=undefined;

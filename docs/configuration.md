@@ -137,9 +137,11 @@ Never reseal/renew an action or automatically repeat an uncertain mutation.
 
 Use the later of Retry-After and a valid monthly reset. A headerless 429
 backs off from 5 seconds to 5 minutes. A rolling ordinary pause permits
-delivery. Host responses carry registration hints. Recheck a negative only
-on changed demand after five minutes or a sole terminal transition without
-a notification. A sleeping pair pauses fanout separately for five minutes.
+delivery. Host responses carry registration hints. Refresh a negative on changed active work after five minutes. A newly
+finished turn can also request one check on the next local cycle after
+750 ms. A hint on an intervening notification, receipt or state write
+satisfies it. Reopening a conversation, shrinking the finished set or
+changing only an attention timestamp does not qualify as a new finish. A sleeping pair pauses fanout separately for five minutes.
 
 A successful upload acknowledges only those exact state/receipt bytes and
 revision. Lost acknowledgements retain immutable retry bytes; acknowledged

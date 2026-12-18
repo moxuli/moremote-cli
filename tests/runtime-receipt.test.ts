@@ -24,7 +24,7 @@ const pairId='11111111-1111-4111-8111-111111111111',id='22222222-2222-4222-8222-
 async function until(predicate:()=>boolean|Promise<boolean>,message:string,ms=12000){const end=performance.now()+ms;while(performance.now()<end){if(await predicate())return;await sleep(30)}throw Error(message)}
 async function bounded<T>(promise:Promise<T>,ms:number,message:string){const deadline=Promise.withResolvers<never>();const timer=setTimeout(()=>deadline.reject(Error(message)),ms);timer.unref();try{return await Promise.race([promise,deadline.promise])}finally{clearTimeout(timer)}}
 async function body(req:IncomingMessage){let value='';for await(const chunk of req)value+=chunk;return value?JSON.parse(value):null}
-async function fixture(options:{locallyRetired?:boolean;withActivity?:boolean;registerLate?:boolean;workspaceTitleHint?:boolean;rotateOnTerminal?:boolean;rejectAlertDuringRotation?:boolean;loseRunning?:boolean;pending?:boolean;receiptFailure?:boolean;receiptLosses?:number;stateLosses?:number;retired?:boolean;missing?:boolean;catalogSkew?:boolean;transient?:boolean;stallSnapshot?:boolean;snapshotDelayMs?:number;seedReceipt?:boolean;pause?:{path:'live-activity'|'state'|'receipt';status:429|503;seconds:number}}={}){
+async function fixture(options:{locallyRetired?:boolean;withActivity?:boolean;registerLate?:boolean;loseDiscovery?:boolean;workspaceTitleHint?:boolean;rotateOnTerminal?:boolean;rejectAlertDuringRotation?:boolean;loseRunning?:boolean;pending?:boolean;receiptFailure?:boolean;receiptLosses?:number;stateLosses?:number;retired?:boolean;missing?:boolean;catalogSkew?:boolean;transient?:boolean;stallSnapshot?:boolean;snapshotDelayMs?:number;seedReceipt?:boolean;pause?:{path:'live-activity'|'state'|'receipt';status:429|503;seconds:number}}={}){
  // A short private fixture root avoids Darwin's sockaddr_un limit even when TMPDIR is long.
  // Production socket placement/ownership checks remain unchanged.
  const root=await mkdtemp(join(process.platform==='win32'?tmpdir():'/tmp','mrr-')),dir=join(root,'c');
@@ -60,6 +60,7 @@ async function fixture(options:{locallyRetired?:boolean;withActivity?:boolean;re
   }
   if(path.endsWith('/live-activity')){
    counts.live++;
+   if(options.loseDiscovery&&counts.live===1){res.destroy();return}
    if(options.missing)return fail('pair_not_found',404);
    if(options.retired)return fail('pair_not_active');
    if(options.transient)return fail('temporarily_unavailable',503);
@@ -74,9 +75,9 @@ async function fixture(options:{locallyRetired?:boolean;withActivity?:boolean;re
  });relay.listen(0,'127.0.0.1');await once(relay,'listening');const relayAddress=relay.address();assert.ok(relayAddress&&typeof relayAddress!=='string');
  daemon.on('connection',socket=>{const reply=(message:unknown)=>socket.send(JSON.stringify(wrapSessionMessage(message)));socket.on('message',data=>{const f=JSON.parse(data.toString());if(f.type==='hello')reply({type:'status',payload:{status:'server_info',serverId:'d',hostname:'Synthetic',features:{explicitEventSubscriptions:true,ownedSubscriptions:true}}});else if(f.type==='ping')socket.send(JSON.stringify({type:'pong'}));else if(f.type==='session'){const m=f.message;if(m.type==='session.events.set_subscription.request')reply({type:'session.events.set_subscription.response',payload:{requestId:m.requestId,subscriptionId:'s'}});else if(m.type==='fetch_workspaces_request')reply({type:'fetch_workspaces_response',payload:{requestId:m.requestId,subscriptionId:'workspaces',entries:[],pageInfo:{nextCursor:null,prevCursor:null,hasMore:false}}});else if(m.type==='fetch_agents_request'){if(!m.subscribe)counts.snapshots++;if(m.subscribe||!options.stallSnapshot)void sleep(options.snapshotDelayMs||0,undefined,{ref:false}).then(()=>{if(socket.readyState===1)reply({type:'fetch_agents_response',payload:{requestId:m.requestId,...(m.subscribe?{subscriptionId:'agents'}:{}),entries:[{agent:syntheticAgent,project:{projectKey:'project',projectName:'Private project',checkout:{cwd:syntheticAgent.cwd,isGit:true,currentBranch:null,remoteUrl:null,isPaseoOwnedWorktree:false}}}],pageInfo:{nextCursor:null,prevCursor:null,hasMore:false}}})})}else if(m.type==='subscription.release.request')reply({type:'subscription.release.response',payload:{requestId:m.requestId}});else if(m.type==='send_agent_message_request'||m.type==='agent_permission_response')counts.mutations++}})});
  let sequence=0;
- const transition=(status:'running'|'idle',updatedAt=new Date().toISOString())=>{
+ const transition=(status:'running'|'idle',updatedAt=new Date().toISOString(),agentId=syntheticAgent.id)=>{
   const turnTime=new Date(createdAt-1000).toISOString();
-  const agent=AgentSnapshotPayloadSchema.parse({...syntheticAgent,status,lastUserMessageAt:turnTime,updatedAt,
+  const agent=AgentSnapshotPayloadSchema.parse({...syntheticAgent,id:agentId,status,lastUserMessageAt:turnTime,updatedAt,
    ...(options.workspaceTitleHint?{workspaceId:'workspace'}:{}),
    ...(status==='running'?{activeTurn:{turnId:'turn',startedAt:turnTime}}:{activeTurn:null,requiresAttention:true,attentionReason:'finished',attentionTimestamp:updatedAt})});
   for(const socket of daemon.clients)socket.send(JSON.stringify(wrapSessionMessage({
@@ -295,5 +296,50 @@ test('late registration survives a cached negative and a sole finish without an 
   assert.equal(f.counts.live,0);
   f.transition('idle');await until(()=>f.phases.includes('finished'),'LATE_REGISTRATION_LOST');
   assert.equal(f.counts.live,1);
+ }finally{await f.close()}
+});
+
+test('a delayed alert supplies the negative hint without a preceding pair GET',{timeout:16000},async()=>{
+ const f=await fixture({pending:false,seedReceipt:true});
+ try{
+  f.start();await until(()=>f.counts.attention===1,'INITIAL_NOTIFICATION_MISSING');
+  f.transition('running');await sleep(300);
+  f.transition('idle');await sleep(250);
+  await f.queueCompletion();
+  await until(()=>f.counts.attention===2,'DELAYED_ALERT_NOT_SENT');
+  await sleep(3400);
+  assert.equal(f.counts.pair,0,'the event response already answers discovery');
+  assert.equal(f.counts.live,0);
+ }finally{await f.close()}
+});
+
+test('terminal list shrink and timestamp churn never bypass a fresh negative hint',{timeout:19000},async()=>{
+ const f=await fixture({pending:false,seedReceipt:true});
+ try{
+  f.start();await until(()=>f.counts.attention===1,'INITIAL_NOTIFICATION_MISSING');
+  f.transition('idle',new Date().toISOString(),'b');
+  f.transition('idle');
+  await until(()=>f.counts.pair>=1,'NO_SOLE_FINISH_CHECK');
+  await sleep(250);
+  f.transition('running'); // A leaves the terminal list while B stays finished.
+  await sleep(300);
+  f.transition('idle',new Date().toISOString(),'b'); // Same user turn, refreshed timestamp.
+  await sleep(3500);
+  assert.equal(f.counts.pair,1,'only the original unseen completions warrant a lookup');
+  assert.equal(f.counts.live,0);
+ }finally{await f.close()}
+});
+
+test('a lost lookup after a late positive alert hint retries discovery without replaying the alert',{timeout:20000},async()=>{
+ const f=await fixture({pending:false,seedReceipt:true,withActivity:true,registerLate:true,loseDiscovery:true});
+ try{
+  f.start();await until(()=>f.counts.attention===1,'INITIAL_NOTIFICATION_MISSING');
+  f.transition('running');await sleep(300);
+  f.transition('idle');await sleep(250);
+  await f.queueCompletion();
+  await until(()=>f.counts.attention===2,'DELAYED_ALERT_NOT_SENT');
+  await until(()=>f.phases.includes('finished'),'TERMINAL_DISCOVERY_NOT_RETRIED',7500);
+  assert.equal(f.counts.attention,2);
+  assert.equal(f.counts.live,2);
  }finally{await f.close()}
 });

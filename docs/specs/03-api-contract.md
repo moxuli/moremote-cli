@@ -474,3 +474,9 @@ authenticated phone request wakes the pair. Recovery remains independent.
 Rolling denials include an epoch-millisecond `x-moremote-usage-reset`.
 An ordinary denial leaves delivery available. Authenticated pair deletion
 remains subject to daily limits when rolling admissions stop.
+
+A negative host hint can be reused for five minutes. Newly terminal
+turns share one deferred fallback read per pair if no alert or other
+authenticated response supplies the registration bit. A cached positive
+interest continues to publish immediately. The fallback never extends
+a credential, registration or encrypted payload lifetime.

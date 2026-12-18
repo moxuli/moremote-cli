@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Coalesce late Live Activity discovery with the completion alert. Ignore churn in older finished conversations when deciding whether to recheck a missing registration.
+
 - Cache registration hints and encrypted interest across display changes. Honor pair sleep, monthly reset and rate-limit backoff without replaying actions.
 
 ## 0.1.21 — 2026-12-18

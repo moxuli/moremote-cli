@@ -64,8 +64,10 @@ export function liveObservation(snapshot:LiveSnapshot|null,now=Date.now()){
   const visible=snapshot.agents.filter(agent=>!agent.internal&&!agent.archivedAt&&!agent.labels?.['paseo.parent-agent-id']?.trim());
   const active=visible.some(agent=>['running','waiting'].includes(phaseFor(agent,now)));
   const relevant=visible.filter(agent=>phaseFor(agent,now)!=='idle');
-  const terminal=canonical(relevant.filter(agent=>!['running','waiting'].includes(phaseFor(agent,now)))
-    .map(agent=>[agent.id,agent.lastUserMessageAt,agent.attentionTimestamp]).sort());
+  // A re-stamped attention or a disappearing row is not another completion.
+  // Keep timestamps in the display key below for already registered phones.
+  const terminal=new Set(relevant.filter(agent=>!['running','waiting'].includes(phaseFor(agent,now)))
+    .map(agent=>canonical([agent.id,agent.lastUserMessageAt])));
   return {active,terminal,present:relevant.length>0, key:canonical({
     daemonServerId:snapshot.daemonServerId,hostName:snapshot.hostName,
     workspaces:snapshot.workspaces?.filter(workspace=>relevant.some(agent=>agent.workspaceId===workspace.id)),
