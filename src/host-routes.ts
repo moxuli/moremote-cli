@@ -4,6 +4,7 @@ import { isIPv4 } from 'node:net';
 import { hostname, networkInterfaces } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
+import { probeBonjourListener, resolveBonjourName } from './bonjour-probe.js';
 import { inheritedPath, mergePath } from './service-path.js';
 
 interface Endpoint { host: string; port: number }
@@ -149,12 +150,26 @@ export async function discoverHostRoutes(status: ListenerStatus, options: RouteO
   if (options.lan && process.platform === 'darwin') {
     const name = await promisify(execFile)('/usr/sbin/scutil', ['--get', 'LocalHostName'],
       { timeout: 1500, encoding: 'utf8' }).catch(() => undefined);
-    if (name?.stdout.trim()) localName = name.stdout.trim();
+    if (!name?.stdout.trim()) throw Error('PRIVATE_LAN_NAME_REQUIRED');
+    localName = name.stdout.trim();
   }
   const binary = installedTailscale();
-  if (!binary) return selectHostRoutes(status, localIPs, options, undefined, localName);
-  const snapshot = await readTailscale(binary, ['status', '--json', '--peers=false']);
-  const serve = record(snapshot).BackendState === 'Running'
+  const snapshot = binary ? await readTailscale(binary, ['status', '--json', '--peers=false']) : undefined;
+  const serve = binary && record(snapshot).BackendState === 'Running'
     ? await readTailscale(binary, ['serve', 'status', '--json']) : undefined;
-  return selectHostRoutes(status, localIPs, options, { status: snapshot, serve }, localName);
+  const routes = selectHostRoutes(status, localIPs, options, { status: snapshot, serve }, localName);
+  if (options.lan) {
+    const lan = routes.filter(route => route.host.endsWith('.local'));
+    const answers = await resolveBonjourName(lan[0].host);
+    if (answers.some(ip => !localIPs.includes(ip) || !isLAN(ip))) throw Error('PRIVATE_LAN_NAME_MISMATCH');
+    const active = listeners(status);
+    const targets = lan.map(route => {
+      const ip = answers.find(address => active.some(listener => listener.port === route.port &&
+        (listener.host === address || wildcard(listener.host))));
+      if (!ip) throw Error('PRIVATE_LAN_NAME_MISMATCH');
+      return { ...route, ip };
+    });
+    await Promise.all(targets.map(({ ip, host, port }) => probeBonjourListener(ip, host, port)));
+  }
+  return routes;
 }

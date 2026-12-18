@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check the Bonjour hostname and password challenge before issuing a LAN code. A refused WebSocket upgrade now explains how to allow the computer's name in Paseo.
+
 - Show one private Paseo host QR and link with available Tailscale routes and an optional LAN hostname. The app verifies direct routes against a private, 15-minute address record. Manual notification pairing is unchanged.
 
 - Coalesce late Live Activity discovery with the completion alert. Ignore churn in older finished conversations when deciding whether to recheck a missing registration.

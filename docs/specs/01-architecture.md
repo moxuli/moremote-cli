@@ -101,8 +101,14 @@ password and is still a reusable credential, with no cloud enrollment expiry.
 Discover active Tailscale IPv4 endpoints or a matching HTTPS Serve root
 handler for this device on port 443. Require one if requested. Include
 a Bonjour hostname ending in `.local` only with explicit LAN opt-in and
-only for an active RFC 1918 listener. Never embed a fixed LAN address. Skip waiting listeners. These checks describe the computer's
-current configuration. The phone still verifies reachability and identity.
+only for an active RFC 1918 listener. Never embed a fixed LAN address.
+Skip waiting listeners. Require the name to resolve to local private IPv4
+addresses. For each advertised LAN port, pin a credential-free WebSocket
+probe to a resolved listener from the same authenticated daemon status.
+Present the exact Bonjour authority, refuse redirects, and require a valid
+upgrade followed by a Paseo password challenge. Any failure prevents
+publication. The anonymous challenge contains no authenticated daemon ID.
+The phone still verifies reachability and identity.
 
 ## Event-driven cloud delivery
 

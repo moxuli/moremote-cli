@@ -2,7 +2,8 @@
 
 Unreleased. [Host connection codes](specs/01-architecture.md#host-connection-codes)
 combine the running daemon's relay with Tailscale and explicitly selected
-LAN routes. No new cloud API or migration is required.
+LAN routes. LAN codes require an accepted Bonjour hostname and an anonymous
+password challenge. No new cloud API or migration is required.
 
 2026-12-18 follow-up. Coalesce new terminal turns with alert acknowledgements and retry lost discovery separately. Two regression cases failed on 974257b and a third on the initial fix. `npm run check` passed type checking, all 381 tests and compilation. No npm release.
 

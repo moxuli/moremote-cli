@@ -85,8 +85,12 @@ For Tailscale Serve, enable MagicDNS and HTTPS, allow the device's exact DNS
 name in Paseo, and proxy HTTPS port 443 to the local Paseo listener. Keep
 Funnel off. Use `--tailscale` to require a Tailscale route.
 Use `--lan` only on a trusted private network after binding an additional
-private IPv4 listener. The QR uses its Bonjour hostname ending in `.local`. LAN traffic travels in cleartext. A requested route
-that cannot be found stops generation. Direct routes are checked against
+private IPv4 listener. LAN traffic travels in cleartext. Enable Bonjour or
+mDNS on that network. Add this computer's exact `.local` name to
+`daemon.hostnames` in Paseo, preserving existing entries. See the
+[configuration example](docs/configuration.md#bonjour-for-lan-codes).
+The command checks local resolution, WebSocket upgrade and password
+admission before showing a LAN code. Direct routes are checked against
 the current private address list on the computer. Scan within 15 minutes
 and regenerate the code if the routes change. The command never changes listeners,
 starts services or enables notifications.

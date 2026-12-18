@@ -42,10 +42,33 @@ device and Serve state with bounded read-only JSON commands.
 - `UPGRADE_PASEO_FOR_PASSWORD_STATUS` means the daemon could not attest to a password.
 - `ENABLE_PASEO_RELAY` requires enabling the computer's relay.
 - `PRIVATE_LAN_LISTENER_REQUIRED` requires an active RFC 1918 listener.
-- `PRIVATE_LAN_NAME_REQUIRED` requires a single-label Bonjour hostname.
+- `PRIVATE_LAN_NAME_REQUIRED` requires a single-label Bonjour hostname that
+  resolves locally. Check Bonjour or mDNS on the computer.
+- `PRIVATE_LAN_NAME_MISMATCH` means the name does not match this computer's
+  active private listener. Check the advertised name, IP and port.
+- `PRIVATE_LAN_HOSTNAME_DENIED` means the WebSocket upgrade returned 403.
+  Add the exact Bonjour name as shown below.
+- `PRIVATE_LAN_PROBE_FAILED` means the listener did not complete the
+  password challenge. Check the connection, daemon version and password.
 - `TAILSCALE_LISTENER_OR_SERVE_REQUIRED` requires an active Tailscale listener
   or a private Tailscale Serve HTTPS proxy for the same daemon.
 - `PRIVATE_TERMINAL_REQUIRED` means stdout is redirected.
+
+### Bonjour for LAN codes
+
+On macOS, use `scutil --get LocalHostName` and append `.local`. On other
+platforms, check that the computer's local hostname is advertised through
+mDNS. Use the same Paseo home as the running daemon. A synthetic example
+below preserves an existing entry and adds one exact name.
+
+```sh
+paseo daemon config get daemon.hostnames --home ~/.paseo
+paseo daemon config set daemon.hostnames '["existing.example","desk.local"]' --home ~/.paseo
+```
+
+Merge the returned entries before setting the JSON array. Do not enable
+wildcards. Follow any reload or restart instructions from Paseo and rerun
+`moremote-cli host-code --lan` in a private terminal.
 
 ## Selecting the Paseo startup owner
 

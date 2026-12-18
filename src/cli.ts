@@ -56,7 +56,15 @@ async function main(){
  if(action==='host-code'){
   if(parsed.positionals.length!==1||Object.keys(args).some(key=>!['lan','tailscale','data-dir'].includes(key)))throw Error('INVALID_ARGUMENTS');
   const {showHostCode}=await import('./host-code.js');
-  return showHostCode(await loadConfig(resolve(args['data-dir']||dataDirectory())),{lan:args.lan,tailscale:args.tailscale});
+  try {
+   await showHostCode(await loadConfig(resolve(args['data-dir']||dataDirectory())),{lan:args.lan,tailscale:args.tailscale});
+  } catch (error) {
+   if (error instanceof Error && error.message === 'PRIVATE_LAN_HOSTNAME_DENIED') {
+    console.error('Add this computer’s exact Bonjour name ending in .local to daemon.hostnames, preserve existing entries, reload Paseo and retry.');
+   }
+   throw error;
+  }
+  return;
  }
  if(args.lan||args.tailscale)throw Error('INVALID_ARGUMENTS');
  const dir=resolve(args['data-dir']||dataDirectory());const config=await loadConfig(dir);const definition=currentDefinition(fileURLToPath(new URL('../bin/moremote-cli.js',import.meta.url)),dir);
