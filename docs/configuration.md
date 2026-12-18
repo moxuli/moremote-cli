@@ -270,3 +270,7 @@ cloud call. Current-turn canonical history reads are optional, at most30 entries
 five seconds each and two concurrent tails; expired/stale completion cannot gain
 new authority. Feature support is observed on existing authenticated responses,
 never by changing a failed immutable publication.
+
+## Local diagnostics
+
+The read-only doctor --json command uses the same local target and identity checks as host-code. The optional --lan flag requests a non-persistent Bonjour probe.

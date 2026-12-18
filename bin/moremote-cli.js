@@ -22,7 +22,7 @@ async function main(){
  const currentSetup=action==='setup'&&currentPackage.moremote?.localEnrollment===1;
  // A fresh package can show a host code even if the background runtime predates it.
  // This read-only command never takes ownership of the running service.
- if(state&&action!=='host-code'&&!process.env.MOREMOTE_MANAGED_CHILD){
+ if(state&&action!=='host-code'&&action!=='doctor'&&!args.includes('--help')&&!process.env.MOREMOTE_MANAGED_CHILD){
   const entry=await managedEntry(resolve(dir),state.active);
   const selectedPackage=currentSetup?JSON.parse(await readFile(join(dirname(dirname(entry)),'package.json'),'utf8')):undefined;
   const selectedSetup=selectedPackage?.moremote?.localEnrollment===1&&selectedPackage.moremote.configBytes>=currentPackage.moremote.configBytes;

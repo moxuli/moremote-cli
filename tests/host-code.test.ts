@@ -48,7 +48,8 @@ test('host-code displays one interoperable QR and link only on a terminal and ne
         requests.push(type);
         if (type === 'daemon.get_status.request') {
           reply({ type: 'daemon.get_status.response', payload: {
-            requestId, serverId, pid: 1, nodePath: 'node', listen: local, providers: [], tailscale, passwordConfigured,
+            requestId, serverId, pid: 1, nodePath: 'node', listen: local, providers: [], tailscale, passwordConfigured, version: '0.21.6',
+            relay: { enabled: true, endpoint: local, publicEndpoint: local, useTls: false, publicUseTls: false },
           } });
         }
         if (type === 'daemon.get_pairing_offer.request') {
@@ -71,7 +72,7 @@ test('host-code displays one interoperable QR and link only on a terminal and ne
     `;
     const child = spawn(process.execPath, [
       '--import', 'tsx', ...(terminal ? ['--import', 'data:text/javascript,' + encodeURIComponent(tty)] : []),
-      'src/cli.ts', 'host-code', ...args,
+      'src/cli.ts', ...(args[0] === 'doctor' ? args : ['host-code', ...args]),
     ], {
       timeout: 15000,
       env: { ...process.env, PATH: '', HOME: home, USERPROFILE: home, PASEO_PASSWORD: '', PASEO_HOME: home, MOREMOTE_CLI_HOME: join(home, 'missing') },
@@ -82,6 +83,18 @@ test('host-code displays one interoperable QR and link only on a terminal and ne
     const [code] = await once(child, 'close');
     return { code, output, errors };
   }
+  for (passwordConfigured of [true, false, undefined]) {
+    const result = await command(false, 'doctor', '--json');
+    assert.equal(result.code, 0);
+    const report = JSON.parse(result.output);
+    assert.deepEqual(report, {
+      version: report.version, daemonVersion: '0.21.6', daemonRunning: true, hostCode: true,
+      relayEnabled: true, relayConnected: null, passwordConfigured: passwordConfigured ?? null,
+    });
+    assert.match(report.version, /^\d+\./);
+    assert.deepEqual(requests.splice(0), ['daemon.get_status.request']);
+  }
+  passwordConfigured = true;
   const redirected = await command(false);
   assert.equal(redirected.code, 1);
   assert.ok(!redirected.output && redirected.errors.includes('PRIVATE_TERMINAL_REQUIRED'));

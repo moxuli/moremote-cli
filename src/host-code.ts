@@ -10,7 +10,7 @@ import type { Config } from './config.js';
 import { discoverHostRoutes, type DirectRoute, type RouteOptions } from './host-routes.js';
 import { localListen, readLocalCredentialForTarget } from './official-client.js';
 
-function openLocalClient(config: Config) {
+export function openLocalClient(config: Config) {
   const listen = localListen(config.paseoHome);
   const target = config.target || listen;
   const selected = parseHostTarget(target);

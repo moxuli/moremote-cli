@@ -26,6 +26,7 @@ Usage: moremote-cli <command> [options]
             [--paseo-home <directory>] [--allow-loopback-http]
             [--paseo-startup companion|external]
   check [--connect]       Redacted local checks; --connect is read-only
+  doctor --json [--lan]   Read local pairing readiness without generating a code
   host-code [--lan] [--tailscale]  Show a private Paseo QR and link in this terminal
   pair [--json]           Expert-only private one-phone offer and activation
   run                     Foreground Paseo observer and push delivery
@@ -53,6 +54,13 @@ async function main(){
  if(args.help||!action){console.log(HELP);return}if(action==='version'){console.log(VERSION);return}
  if(action!=='check'&&!supportedNode)throw Error('NODE_24_13_REQUIRED');
  if(args['paseo-startup']!==undefined&&action!=='configure')throw Error('INVALID_ARGUMENTS');
+ if(action==='doctor'){
+  if(!args.json||parsed.positionals.length!==1||Object.keys(args).some(key=>!['json','lan','data-dir'].includes(key)))throw Error('INVALID_ARGUMENTS');
+  const {diagnoseHost}=await import('./host-doctor.js');
+  const config=await loadConfig(resolve(args['data-dir']||dataDirectory()));
+  console.log(JSON.stringify(await diagnoseHost(config,VERSION,!!args.lan)));
+  return;
+ }
  if(action==='host-code'){
   if(parsed.positionals.length!==1||Object.keys(args).some(key=>!['lan','tailscale','data-dir'].includes(key)))throw Error('INVALID_ARGUMENTS');
   const {showHostCode}=await import('./host-code.js');

@@ -79,6 +79,12 @@ versions, capabilities, connection stages and error codes, not hidden user data.
 
 ### Host connection codes
 
+The read-only command `doctor --json` checks the same identity-pinned local
+SDK target as host-code. It reports booleans or null when unavailable, never
+pairing data, host names, credentials or raw SDK errors. Relay configuration
+and live connectivity are distinct. With explicit --lan it reuses the LAN
+challenge probe after confirming password protection, without writing routes.
+
 The private terminal command `host-code` reads the local daemon's status
 and pairing offer on a single official SDK connection. The authenticated
 server identity, any saved identity pin, status identity and offer identity

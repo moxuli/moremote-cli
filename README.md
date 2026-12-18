@@ -73,6 +73,12 @@ The example endpoint is synthetic. Omit `--target` to use the official `paseo.pi
 
 ## Add a computer in MoRemote
 
+Run `moremote-cli doctor --json` to check the local daemon, password,
+relay setting, versions and host-code support. Null means unreported.
+Paseo 0.21.6 does not report relay connectivity. Check the actual
+connection on the phone. Add `--lan` to check Bonjour reachability
+without issuing a code or publishing routes.
+
 Run `moremote-cli host-code` in a private terminal on the computer running
 Paseo. Use a release with this command and a daemon that reports its password
 status (for example Paseo 0.21.6). Enable the daemon's relay, set a password
