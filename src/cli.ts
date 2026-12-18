@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import QRCode from 'qrcode';
 import { assertSeparateHome,paseoHomePath,parsePaseoStartup,paseoStartup,dataDirectory,loadConfig,saveConfig,validateOrigin,privateDirectory,assertOwnedDirectory,pruneRetiredPairs } from './config.js';
 import { OfficialClient } from './official-client.js';
-import { CloudClient } from './cloud-client.js';
+import { CloudClient,type CloudRetryState } from './cloud-client.js';
 import { makeOffer,tokenHash,activatePending } from './pairing.js';
 import { runRuntime } from './runtime.js';
 import { requestControl,runtimeHasLiveOwner,withOfflineOwner } from './control.js';
@@ -102,7 +102,7 @@ async function main(){
    latest.cloudEnabled=false;
    await saveConfig(dir,latest,'revoke');
    const journal=new OperationJournal(join(dir,'journal.sqlite'));
-   const failures:string[]=[];
+   const failures:string[]=[],pauses=new Map<string,CloudRetryState>();
    try {
     for(const pair of latest.pairs){
      journal.revokePair(pair.pairId);
@@ -114,7 +114,8 @@ async function main(){
      try {
       const origin=pair.apiOrigin||latest.apiOrigin;
       if(!origin)throw Error('MISSING_ORIGIN');
-      await new CloudClient(origin,pair.pairId,pair.hostToken,latest.allowLoopbackHttp).revoke();
+      if(!pauses.has(origin))pauses.set(origin,{});
+      await new CloudClient(origin,pair.pairId,pair.hostToken,latest.allowLoopbackHttp,fetch,undefined,pauses.get(origin)).revoke();
      } catch {failures.push(pair.pairId)}
     }
    } finally {journal.close()}

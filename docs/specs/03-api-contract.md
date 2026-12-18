@@ -463,3 +463,14 @@ the bounded `titleHints` extension specified in02; phones send it only after
 matching a fresh official-file capability to the current enrollment descriptor.
 Older companions receive the unchanged interest shape. No cloud capability
 probe, title plaintext, additional event route or Worker poll is introduced.
+
+## Phone activity and delivery hints
+
+Authenticated host replies can carry `x-moremote-live-active: 0|1`.
+Only a validated, unexpired encrypted interest authorizes display updates.
+After seven idle days host fanout returns pair-scoped 429 with
+`x-moremote-pair-dormant: 1` and a five-minute retry deadline. The next
+authenticated phone request wakes the pair. Recovery remains independent.
+Rolling denials include an epoch-millisecond `x-moremote-usage-reset`.
+An ordinary denial leaves delivery available. Authenticated pair deletion
+remains subject to daily limits when rolling admissions stop.

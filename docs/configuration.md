@@ -124,9 +124,9 @@ HTTP response limit is5MiB, separately from the128KiB request limit; the relay c
 Local pair revocation tombstones are capped at4096, never evicting live protection. Exhaustion is an explicit failure. Running cleanup removes a tombstone only after its pairing credentials have been durably removed and all immutable child audit deadlines have passed. Offline configuration-only reads cannot prune revoked keys without their journal.
 
 HTTP429/503 may carry Retry-After as seconds or a canonical HTTP-date. Validate
-it, cap the wait at24hours and retain a fixed deadline per API origin. By default,
+it, bound 503 to one day and 429 to 32 days and retain a fixed deadline per API origin. By default,
 paused origins make no repeated3second HTTP attempts; unrelated origins keep
-their own cadence. Only429 `daily_work_limit` with `x-moremote-budget:normal`
+their own cadence. Daily 429 `daily_work_limit` with `x-moremote-budget:normal`
 and a future numeric `x-moremote-reset` consistent with Retry-After pauses normal
 requests alone. Recovery routes still require server admission; hints grant no
 authority. Missing/malformed hints, outages, disable and recovery exhaustion
@@ -134,6 +134,12 @@ retain origin-wide fences. Once observed, a pause fences its scope for the
 remainder of the cycle even if slow SDK work outlasts the deadline. The next
 cycle first reacquires controls before publication, receipt recovery or command acquisition.
 Never reseal/renew an action or automatically repeat an uncertain mutation.
+
+Use the later of Retry-After and a valid monthly reset. A headerless 429
+backs off from 5 seconds to 5 minutes. A rolling ordinary pause permits
+delivery. Host responses carry registration hints. Recheck a negative only
+on changed demand after five minutes or a sole terminal transition without
+a notification. A sleeping pair pauses fanout separately for five minutes.
 
 A successful upload acknowledges only those exact state/receipt bytes and
 revision. Lost acknowledgements retain immutable retry bytes; acknowledged

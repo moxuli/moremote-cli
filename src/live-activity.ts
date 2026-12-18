@@ -64,7 +64,9 @@ export function liveObservation(snapshot:LiveSnapshot|null,now=Date.now()){
   const visible=snapshot.agents.filter(agent=>!agent.internal&&!agent.archivedAt&&!agent.labels?.['paseo.parent-agent-id']?.trim());
   const active=visible.some(agent=>['running','waiting'].includes(phaseFor(agent,now)));
   const relevant=visible.filter(agent=>phaseFor(agent,now)!=='idle');
-  return {active,present:relevant.length>0, key:canonical({
+  const terminal=canonical(relevant.filter(agent=>!['running','waiting'].includes(phaseFor(agent,now)))
+    .map(agent=>[agent.id,agent.lastUserMessageAt,agent.attentionTimestamp]).sort());
+  return {active,terminal,present:relevant.length>0, key:canonical({
     daemonServerId:snapshot.daemonServerId,hostName:snapshot.hostName,
     workspaces:snapshot.workspaces?.filter(workspace=>relevant.some(agent=>agent.workspaceId===workspace.id)),
     agents:relevant.map(agent=>[agent.id,agent.title,agent.workspaceId,agent.lastUserMessageAt,agent.activeTurn?.turnId,

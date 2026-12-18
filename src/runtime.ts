@@ -76,7 +76,7 @@ export async function runRuntime(dir:string,version?:string){
  const statePublisher=new NotificationStatePublisher();const livePublisher=new LiveActivityPublisher(journal);
  let checkedCatalogRetirements=false;
  const historicalRecoveryAt=new Map<string,number>();
- const displays=new Map<string,{key:string|undefined;sent:string|undefined;interest:LiveInterest|undefined;previews:boolean;v2:boolean}>();
+ const displays=new Map<string,{terminal?:string;checkedAt:number;key:string|undefined;sent:string|undefined;interest:LiveInterest|undefined;previews:boolean;v2:boolean}>();
  const retryStates=new Map<string,CloudRetryState>(),pairRetries=new Map<string,CloudRetryState>();const pollOrigins=new Set<string>();
  process.once('SIGINT',stop);process.once('SIGTERM',stop);
  // This lane only starts the local daemon. Relay control and mutation admission
@@ -131,7 +131,8 @@ export async function runRuntime(dir:string,version?:string){
  if(!official||!official.sdk.isConnected){openingOfficial=true;detach?.();await official?.close().catch(()=>{});stage='connecting';const client=new OfficialClient(config,journal,()=>{displayRevision++;eventWake?.abort()});try{await client.connect(()=>startup.onConnected());official=client}catch(error){await client.close().catch(()=>{});throw error}openingOfficial=false;const serverId=official.info()!.serverId;if(!config.daemonServerId){config.daemonServerId=serverId;await saveConfig(dir,config)}detach=official.onAttention(event=>{if(attentionQueue.length<500){attentionQueue.push(event);eventWake?.abort()}else lastError='ATTENTION_QUEUE_LIMIT'});measuredAt=0;}
  if(!checkedCatalogRetirements&&config.cloudEnabled){
   const restored=await recoverCatalogRetirements(config,journal,official.info()!.serverId,(origin,pair)=>
-   new CloudClient(origin,pair.pairId,pair.hostToken,false,fetch,runtimeSignal).pair());
+   new CloudClient(origin,pair.pairId,pair.hostToken,false,fetch,runtimeSignal,
+    retryStates.get(origin)??retryStates.set(origin,{}).get(origin)).pair());
   if(restored)await saveConfig(dir,config);
   checkedCatalogRetirements=true;
   if(restored)continue;
@@ -159,27 +160,9 @@ export async function runRuntime(dir:string,version?:string){
   await activatePending(config,dir,pair,cloud,official.info()!.serverId,snapshot.hostName);continue;
  }
  if(await reconcileJournal({pair,journal,official,cloud,clock:Date.now}))failure=Error('RECEIPT_RECONCILIATION_FAILED');
- if(pair.relayRetiredAt!==undefined||journal.pairRevoked(pair.pairId)||!pair.active)continue;
+ if(pair.relayRetiredAt!==undefined||journal.pairRevoked(pair.pairId)||!pair.active||cloud.sleeping)continue;
  const pending=journal.attention(pair.pairId,now).length>0;
  let display=displays.get(pair.pairId);
- const known=display?.interest, expired=known!==undefined&&known.interest.expiresAt<=now;
- if((pending&&!display)||(observation&&(observation.present||known)&&observation.key!==display?.key)){
-  try{
-   await cloud.discoverLiveActivity();
-   display={key:observation?.key,sent:undefined,interest:cloud.liveActivityInterest,previews:cloud.notificationPreviews,v2:cloud.liveActivityV2};
-   displays.set(pair.pairId,display);
-  }catch(error){
-   // Prior Workers return a route-level 404. Continue sending ordinary alerts
-   // during a rollback, without reviving the periodic acquisition paths.
-   if(error instanceof CloudError&&error.status===404&&error.relayCode==='route_not_found'){
-    display={key:observation?.key,sent:undefined,interest:undefined,previews:false,v2:false};
-    displays.set(pair.pairId,display);
-   }else{
-    failure=error;if(await observeRelayRetirement(config,dir,pair,cloud,error))continue;
-    if(!retryPaused(error))acquisitionFailed=true;
-   }
-  }
- }else if(expired&&display){display.interest=undefined;}
  if(display){
   cloud.notificationPreviews=display.previews;cloud.liveActivityV2=display.v2;cloud.liveActivityInterest=display.interest;
  }
@@ -192,20 +175,66 @@ export async function runRuntime(dir:string,version?:string){
   failure=error;if(await observeRelayRetirement(config,dir,pair,cloud,error))continue;
  }
  try{await publishResolutions(journal,pair,cloud)}catch(error){failure=error}
+ if(cloud.sleeping)continue;
+ // State, receipts and events piggyback the phone's registration bit. Cold
+ // starts and stale negatives can read pair state only on changed demand.
+ if(display?.interest&&display.interest.interest.expiresAt<=now){
+  display.interest=cloud.liveActivityInterest=undefined;display.checkedAt=0;
+ }
+ const changed=observation&&observation.key!==display?.key;
+ // A completion with no alert to piggyback may be the last transition.
+ const soleFinish=!pending&&observation&&observation.terminal!=='[]'&&observation.terminal!==display?.terminal;
+ if((pending&&!display)||changed&&(observation.present||display?.interest||display?.checkedAt===0)||cloud.liveActive!==undefined){
+  try{
+   if(cloud.liveActive===undefined&&!display?.interest&&(!display||soleFinish||now-display.checkedAt>=300_000)){
+    await cloud.pair();
+    // Prior V2 relays expose no active bit. One bounded compatibility read
+    // per cold/expired hint keeps display delivery working during rollback.
+    if(cloud.liveActive===undefined&&cloud.liveActivityV2)await cloud.discoverLiveActivity();
+   }
+   if(cloud.sleeping)continue;
+   if(cloud.liveActive===false)cloud.liveActivityInterest=undefined;
+   if(cloud.liveActive===true&&!cloud.liveActivityInterest)await cloud.discoverLiveActivity();
+   display={key:observation?.key,terminal:observation?.terminal,sent:display?.interest===cloud.liveActivityInterest?display?.sent:undefined,
+    checkedAt:cloud.liveActive!==undefined||!display||soleFinish||now-display.checkedAt>=300_000?now:display.checkedAt,
+    interest:cloud.liveActivityInterest,previews:cloud.notificationPreviews,v2:cloud.liveActivityV2};
+   displays.set(pair.pairId,display);
+  }catch(error){
+   if(error instanceof CloudError&&error.status===404&&error.relayCode==='route_not_found'){
+    display={key:observation?.key,checkedAt:now,sent:undefined,interest:undefined,previews:false,v2:false};
+    displays.set(pair.pairId,display);
+   }else{
+    failure=error;if(await observeRelayRetirement(config,dir,pair,cloud,error))continue;
+    if(!retryPaused(error))acquisitionFailed=true;
+   }
+  }
+ }
+ if(cloud.sleeping)continue;
  const interest=cloud.liveActivityInterest;
  const update=display&&observation&&interest&&(observation.key!==display.sent||
    observation.active&&livePublisher.needsRenewal(pair.pairId,interest.registrationId))?liveSnapshot:null;
  if(pending||update)try{
   const recovering=!!update&&!!interest&&livePublisher.hasUnacknowledged(pair.pairId,interest.registrationId);
   const registrationChanged=await publishEvents(pair,cloud,journal,livePublisher,update,detailsCurrent,allowUngatedRequests);
+  if(!update&&cloud.liveActive===true&&!interest&&observation){
+   // The phone registered after our negative hint. Do not lose a sole finish.
+   await cloud.discoverLiveActivity();
+   if(cloud.liveActivityInterest){
+    display={key:observation.key,terminal:observation.terminal,sent:undefined,checkedAt:now,interest:cloud.liveActivityInterest,
+     previews:cloud.notificationPreviews,v2:cloud.liveActivityV2};
+    displays.set(pair.pairId,display);
+    displayRevision++;
+   }
+  }
   if(update&&display){
    if(registrationChanged){
     // The only terminal event may race an iPhone token rotation. Re-read
     // once for this update, after committing any separate attention ACKs.
     display.key=undefined;
-    await cloud.discoverLiveActivity();
+    display.interest=cloud.liveActivityInterest=undefined;
+    display.checkedAt=0;
+    if(cloud.liveActive!==false)display.interest=await cloud.discoverLiveActivity();
     display.key=observation?.key;
-    display.interest=cloud.liveActivityInterest;
     if(display.interest&&display.interest.registrationId!==interest?.registrationId){
      if(await publishEvents(pair,cloud,journal,livePublisher,update,detailsCurrent,allowUngatedRequests))display.interest=undefined;
     }else display.interest=undefined;
@@ -216,7 +245,9 @@ export async function runRuntime(dir:string,version?:string){
   }
  }catch(error){
   // A rejected alert must not hide an independently retired activity result.
-  if(update&&display&&interest&&livePublisher.isStopped(pair.pairId,interest.registrationId))display.key=undefined;
+  if(update&&display&&interest&&livePublisher.isStopped(pair.pairId,interest.registrationId)){
+   display.key=undefined;display.interest=undefined;display.checkedAt=0;
+  }
   failure=error;if(await observeRelayRetirement(config,dir,pair,cloud,error))continue;
  }
  }catch(error){failure=error;if(!await observeRelayRetirement(config,dir,pair,cloud,error)&&!retryPaused(error))acquisitionFailed=true}}
@@ -229,7 +260,7 @@ export async function runRuntime(dir:string,version?:string){
  const wakeNow=Date.now();let retryWake=Infinity;
  for(const origin of pollOrigins){const retryAt=retryStates.get(origin)?.error?.retryAt;if(retryAt===undefined||retryAt<=wakeNow){retryWake=wakeNow;break}retryWake=Math.min(retryWake,retryAt)}
  const relayPaused=Number.isFinite(retryWake)&&retryWake>wakeNow;
- if(relayPaused)backoff=Math.max(backoff,retryWake-wakeNow);
+ if(relayPaused)backoff=Math.min(2_147_483_647,Math.max(backoff,retryWake-wakeNow));
  if(draining)break;
  // A successful local launch can wake this connection-specific wait, but
  // must never advance an existing relay pause or wake ordinary polling.

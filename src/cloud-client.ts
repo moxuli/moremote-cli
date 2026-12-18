@@ -5,10 +5,10 @@ import type {LiveContribution,LiveInterest} from './live-activity.js';
 import {UUID} from './limits.js';
 import type { ReceiptState } from './journal.js';
 export class CloudError extends Error{readonly code:string;constructor(readonly relayCode:string,readonly status:number,readonly retryAt?:number,readonly pauseScope:'origin'|'normal'='origin'){const safe=/^[A-Z0-9_]{1,64}$/.test(relayCode)?relayCode:'CLOUD_HTTP_ERROR';super(safe);this.code=safe}}
-export interface CloudRetryState{error?:CloudError;normalError?:CloudError}
+export interface CloudRetryState{error?:CloudError;normalError?:CloudError;ordinaryError?:CloudError;failures?:number;dormantUntil?:number}
 function retryDeadline(value:string|null,status:number,now:number){
  if(value===null||![429,503].includes(status))return;
- const maxDelay=86400000;
+ const maxDelay=status===429?32*86400000:86400000;
  if(/^\d+$/.test(value)){const seconds=Number(value);if(!Number.isFinite(seconds))return;return now+Math.min(seconds,maxDelay/1000)*1000}
  // Date.parse alone also accepts numeric/ISO dates and normalizes impossible
  // calendar dates. Accept only a valid canonical HTTP-date, never a new TTL.
@@ -27,6 +27,8 @@ function recoveryRequest(method:string,path:string){
 export class CloudClient{
  readonly origin:string;
  notificationPreviews=false;
+ liveActive?:boolean;
+ get sleeping(){return (this.pairRetry.dormantUntil??0)>Date.now()}
  liveActivityV2=false;
  liveActivityInterest?:LiveInterest;
  constructor(origin:string,readonly pairId:string,private token:string,allowLoopback=false,private fetcher:typeof fetch=fetch,private signal?:AbortSignal,private retryState:CloudRetryState={},private cycleFence?:CloudRetryState,private pairRetry:CloudRetryState={}){this.origin=validateOrigin(origin,allowLoopback)}
@@ -37,6 +39,11 @@ export class CloudClient{
  if(this.cycleFence?.error)throw this.cycleFence.error;
  const paused=this.retryState.error;if(paused?.retryAt!==undefined&&paused.retryAt>Date.now()){if(this.cycleFence)this.cycleFence.error=paused;throw paused}this.retryState.error=undefined;
  const recovery=recoveryRequest(method,path),now=Date.now();
+ const delivery=recovery||method==='PUT'&&path===this.path('/state')||
+  method==='POST'&&(path===this.path('/events')||path===this.path('/attention'))||
+  method==='GET'&&path===this.path('/live-activity');
+ const ordinary=this.retryState.ordinaryError;
+ if(!delivery&&ordinary?.retryAt&&ordinary.retryAt>now)throw ordinary;
  const pairPause=recovery?this.pairRetry.error:this.pairRetry.normalError;
  if(pairPause?.retryAt!==undefined&&pairPause.retryAt>now)throw pairPause;
  if(!recovery){
@@ -46,7 +53,21 @@ export class CloudClient{
  const json=body===undefined?undefined:JSON.stringify(body);if(json&&Buffer.byteLength(json)>(method==='POST'&&path===this.path('/events')?LIMITS.liveEventBytes:LIMITS.envelopeBytes))throw Error('REQUEST_LIMIT');
  const response=await this.fetcher(this.origin+'/v1'+path,{method,headers:{authorization:'Bearer '+this.token,...(json?{'content-type':'application/json'}:{})},body:json,signal:AbortSignal.any([AbortSignal.timeout(20000),...(this.signal?[this.signal]:[]),...(signal?[signal]:[])]),redirect:'error'});
  if(response.ok){this.notificationPreviews=response.headers.get('x-moremote-notification-preview')==='1';this.liveActivityV2=response.headers.get('x-moremote-live-activity')==='2'}
- const retryAt=retryDeadline(response.headers.get('Retry-After'),response.status,Date.now());
+ const received=Date.now(),headers=response.headers;
+ if(response.ok){
+  const active=headers.get('x-moremote-live-active');
+  if(active==='0'||active==='1')this.liveActive=active==='1';
+  if(active==='0'||active==='1'||path===this.path())this.pairRetry.dormantUntil=headers.get('x-moremote-pair-dormant')==='1'?received+300_000:undefined;
+  this.retryState.failures=0;
+ }
+ const rawReset=headers.get('x-moremote-usage-reset')??'';
+ const monthly=response.status===429&&/^\d{1,16}$/.test(rawReset)&&Number(rawReset)>received&&Number(rawReset)<=received+32*86400000?Number(rawReset):undefined;
+ let retryAt=retryDeadline(headers.get('Retry-After'),response.status,received);
+ if(monthly)retryAt=Math.max(monthly,retryAt??0);
+ if(response.status===429&&(!retryAt||retryAt<=received)){
+  const failures=this.retryState.failures=Math.min((this.retryState.failures??0)+1,7);
+  retryAt=received+Math.min(300000,5000*2**(failures-1));
+ }
  const reader=response.body?.getReader();let size=0;const chunks:Uint8Array[]=[];
  if(reader){try{while(true){const r=await reader.read();if(r.done)break;size+=r.value.byteLength;if(size>LIMITS.responseBytes)throw Error('RESPONSE_LIMIT');chunks.push(r.value)}}catch(error){
   if(retryAt!==undefined){const failure=new CloudError('CLOUD_HTTP_ERROR',response.status,retryAt);this.retryState.error=failure;if(this.cycleFence)this.cycleFence.error=failure}
@@ -60,15 +81,19 @@ export class CloudClient{
   const error=result.error&&typeof result.error==='object'?result.error as {code?:unknown}:{},resetHeader=response.headers.get('x-moremote-reset'),reset=Number(resetHeader);
   // Only an explicit, internally consistent daily normal-quota rejection can
   // leave recovery open. Missing/malformed hints and outages remain origin-wide.
-  const exactReset=retryAt!==undefined&&resetHeader!==null&&/^\d{1,16}$/.test(resetHeader)
+  const exactReset=headers.has('retry-after')&&retryAt!==undefined&&resetHeader!==null&&/^\d{1,16}$/.test(resetHeader)
     &&Number.isSafeInteger(reset)&&reset>Date.now()&&Math.abs(reset-retryAt)<=1000;
   const pairBudget=response.headers.get('x-moremote-pair-budget');
   if(response.status===429&&exactReset&&error.code==='pair_daily_work_limit'
     &&response.headers.get('x-moremote-limit-scope')==='pair'&&['normal','recovery','enrollment'].includes(pairBudget??'')){
    const failure=new CloudError('PAIR_DAILY_WORK_LIMIT',429,reset,pairBudget==='normal'?'normal':'origin');
+   if(pairBudget==='normal'&&response.headers.get('x-moremote-pair-dormant')==='1')this.pairRetry.dormantUntil=reset;
    if(pairBudget!=='recovery')this.pairRetry.normalError=failure;
    if(pairBudget!=='normal')this.pairRetry.error=failure;
    throw failure;
+  }
+  if(monthly&&error.code==='monthly_work_limit'&&headers.get('x-moremote-usage-tier')==='ordinary'){
+   throw this.retryState.ordinaryError=new CloudError('MONTHLY_WORK_LIMIT',429,retryAt,'normal');
   }
   const normalOnly=response.status===429&&exactReset&&error.code==='daily_work_limit'&&response.headers.get('x-moremote-budget')==='normal';
   const failure=new CloudError(typeof error.code==='string'?error.code:'CLOUD_HTTP_ERROR',response.status,retryAt,normalOnly?'normal':'origin');
@@ -98,6 +123,7 @@ export class CloudClient{
  async discoverLiveActivity(){
   const result=await this.request('GET',this.path('/live-activity'));
   this.applyLiveInterest(result.liveActivity);
+  return this.liveActivityInterest;
  }
  async controls():Promise<Envelope[]>{const result=await this.request('GET',this.path('/controls'));if(!Array.isArray(result.controls)||result.controls.length>100)throw Error('INVALID_CONTROL_PAGE');
  this.applyLiveInterest(result.liveActivity);

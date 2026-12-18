@@ -1,5 +1,7 @@
 # Project state
 
+2026-12-18 candidate. Cache registration hints and encrypted interest across display changes. Honor pair sleep, monthly reset and rate-limit backoff without replaying actions. Typecheck and build passed. All 378 tests passed across the check and a targeted retry of five permission fixtures with umask 022. No package published.
+
 The [event-driven delivery decision](decisions/0002-event-driven-delivery.md)
 records why idle queue reads were removed, why notification actions open the
 conversation, and why terminal activities can use an already verified title.

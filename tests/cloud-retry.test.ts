@@ -17,7 +17,7 @@ for(const status of [429,503])test(`HTTP ${status} Retry-After seconds become a 
 const cases:[string|null,number,number|undefined][]=[
  ['120',429,now+120000],['0',503,now],
  [new Date(now+7200000).toUTCString(),503,now+7200000],
- ['999999999999999999999999999999999999999999999999',429,now+day],
+ ['999999999999999999999999999999999999999999999999',429,now+32*day],
  [new Date(now+2*day).toUTCString(),503,now+day],
  [new Date(now-1000).toUTCString(),429,undefined],
  ['9'.repeat(400),429,undefined],
@@ -25,7 +25,7 @@ const cases:[string|null,number,number|undefined][]=[
 ];
 for(const [header,status,expected] of cases)test(`Retry-After validates status and HTTP delay/date framing: ${status} ${JSON.stringify(header)}`,async()=>{
  const f=await fixture(status,header);const original=Date.now;Date.now=()=>now;
- try{const error=await rejection(f.client);const actual='retryAt' in error?error.retryAt:undefined;assert.equal(actual,expected)}finally{Date.now=original;await f.close()}
+ try{const error=await rejection(f.client);const actual='retryAt' in error?error.retryAt:undefined;assert.equal(actual,expected??(status===429?now+5000:undefined))}finally{Date.now=original;await f.close()}
 });
 
 test('Retry-After never causes an automatic retry of a mutation whose dispatch response is uncertain',async()=>{
@@ -82,4 +82,45 @@ test('an exact pair-only quota pause preserves same-origin peers and recovery',a
  await first.resolveAttention(other,Date.now());
  await second.discoverLiveActivity();
  assert.equal(calls.length,3);
+});
+
+test('rolling reset outlives the daily fallback and ordinary pauses still allow delivery',async()=>{
+ for(const ordinary of [true,false]){
+  const reset=Date.now()+9*day;
+  let calls=0;
+  const fetcher:typeof fetch=async()=>{
+   calls++;
+   if(calls===1)return Response.json({ok:false,error:{code:'monthly_work_limit'}},{status:429,headers:{
+    'x-moremote-usage-tier':ordinary?'ordinary':'delivery','x-moremote-usage-reset':String(reset),
+    ...(ordinary?{}:{'Retry-After':'60'}),
+   }});
+   return Response.json({ok:true,liveActivity:null});
+  };
+  const shared={},client=new CloudClient('http://localhost:18787',pairId,'synthetic',true,fetcher,undefined,shared);
+  await assert.rejects(client.pair(),{retryAt:reset});
+  const next=new CloudClient(client.origin,pairId,'synthetic',true,fetcher,undefined,shared);
+  await assert.rejects(next.pair());
+  if(ordinary)await next.discoverLiveActivity();else await assert.rejects(next.discoverLiveActivity());
+  assert.equal(calls,ordinary?2:1);
+ }
+});
+
+test('headerless 429 backs off without replaying the original request',async()=>{
+ const f=await fixture(429,null);
+ try{await rejection(f.client);await rejection(f.client);assert.equal(f.calls(),1)}finally{await f.close()}
+});
+
+test('dormancy pauses only that pair, then checks again without manual re-pairing',async()=>{
+ const original=Date.now;let clock=now;Date.now=()=>clock;
+ try{
+  const fetcher:typeof fetch=async()=>Response.json({ok:false,error:{code:'pair_daily_work_limit'}},{status:429,headers:{
+   'retry-after':'300','x-moremote-reset':String(now+300000),'x-moremote-pair-budget':'normal',
+   'x-moremote-limit-scope':'pair','x-moremote-pair-dormant':'1'}});
+  const state={},shared={},client=new CloudClient('http://localhost:18787',pairId,'synthetic',true,fetcher,undefined,shared,{},state);
+  await assert.rejects(client.events([]));
+  const next=new CloudClient(client.origin,pairId,'synthetic',true,fetcher,undefined,shared,{},state);
+  assert.equal(next.sleeping,true);
+  assert.equal(new CloudClient(client.origin,pairId,'synthetic',true,fetcher,undefined,shared).sleeping,false);
+  clock+=300001;assert.equal(next.sleeping,false);
+ }finally{Date.now=original}
 });
