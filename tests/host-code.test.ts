@@ -164,3 +164,20 @@ test('Serve must route this device’s HTTPS endpoint to this Paseo listener wit
     status: { ...status, BackendState: 'Stopped' }, serve,
   }), /TAILSCALE/);
 });
+
+test('Bonjour probes only the private listener on a multi-interface Mac', async () => {
+  const { bonjourProbeAddress } = await import('../src/host-routes.ts');
+  const wifi = '192.168.4.5';
+  const owned = ['127.0.0.1', '169.254.10.5', '10.2.3.4', wifi];
+  const status = { listen: '127.0.0.1:6789', extraListeners: [
+    { state: 'listening', address: wifi + ':6789' },
+  ] };
+  assert.equal(bonjourProbeAddress(status, owned, owned, 6789), wifi);
+  assert.equal(bonjourProbeAddress({ listen: '0.0.0.0:6789' }, owned, owned, 6789), '10.2.3.4');
+  for (const other of ['192.168.4.99', '169.254.10.6', '127.0.0.2', '203.0.113.5', '100.66.1.1']) {
+    assert.throws(() => bonjourProbeAddress(status, owned, [wifi, other], 6789), /NAME_MISMATCH/);
+  }
+  assert.throws(() => bonjourProbeAddress(status, [...owned, '203.0.113.1'], [wifi, '203.0.113.1'], 6789), /NAME_MISMATCH/);
+  assert.throws(() => bonjourProbeAddress(status, owned, owned.slice(0, 3), 6789), /NAME_MISMATCH/);
+  assert.throws(() => bonjourProbeAddress(status, owned, owned, 6790), /NAME_MISMATCH/);
+});

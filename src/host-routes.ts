@@ -143,8 +143,27 @@ async function readTailscale(binary: string, args: string[]): Promise<unknown> {
   }
 }
 
+// Bonjour can include this Mac's own loopback and self-assigned adapters.
+// Neither can authorize a route or become the target of a password probe.
+export function bonjourProbeAddress(
+  status: ListenerStatus, owned: string[], answers: string[], port: number,
+): string {
+  const active = listeners(status);
+  for (const ip of answers) {
+    if (!owned.includes(ip) || !isIPv4(ip) ||
+        !(isLAN(ip) || ip.startsWith('127.') || ip.startsWith('169.254.'))) {
+      throw Error('PRIVATE_LAN_NAME_MISMATCH');
+    }
+  }
+  const address = answers.find(ip => isLAN(ip) && active.some(listener =>
+    listener.port === port && (listener.host === ip || wildcard(listener.host))));
+  if (!address) throw Error('PRIVATE_LAN_NAME_MISMATCH');
+  return address;
+}
+
 export async function discoverHostRoutes(status: ListenerStatus, options: RouteOptions) {
-  const localIPs = Object.values(networkInterfaces()).flatMap(entries =>
+  const interfaces = Object.values(networkInterfaces());
+  const localIPs = interfaces.flatMap(entries =>
     entries?.filter(entry => !entry.internal && entry.family === 'IPv4').map(entry => entry.address) ?? []);
   let localName = hostname();
   if (options.lan && process.platform === 'darwin') {
@@ -161,14 +180,10 @@ export async function discoverHostRoutes(status: ListenerStatus, options: RouteO
   if (options.lan) {
     const lan = routes.filter(route => route.host.endsWith('.local'));
     const answers = await resolveBonjourName(lan[0].host);
-    if (answers.some(ip => !localIPs.includes(ip) || !isLAN(ip))) throw Error('PRIVATE_LAN_NAME_MISMATCH');
-    const active = listeners(status);
-    const targets = lan.map(route => {
-      const ip = answers.find(address => active.some(listener => listener.port === route.port &&
-        (listener.host === address || wildcard(listener.host))));
-      if (!ip) throw Error('PRIVATE_LAN_NAME_MISMATCH');
-      return { ...route, ip };
-    });
+    const loopback = interfaces.flatMap(entries => entries?.filter(entry =>
+      entry.internal && entry.family === 'IPv4' && entry.address.startsWith('127.')).map(entry => entry.address) ?? []);
+    const owned = [...localIPs, ...loopback];
+    const targets = lan.map(route => ({ ...route, ip: bonjourProbeAddress(status, owned, answers, route.port) }));
     await Promise.all(targets.map(({ ip, host, port }) => probeBonjourListener(ip, host, port)));
   }
   return routes;

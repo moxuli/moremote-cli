@@ -102,8 +102,11 @@ Discover active Tailscale IPv4 endpoints or a matching HTTPS Serve root
 handler for this device on port 443. Require one if requested. Include
 a Bonjour hostname ending in `.local` only with explicit LAN opt-in and
 only for an active RFC 1918 listener. Never embed a fixed LAN address.
-Skip waiting listeners. Require the name to resolve to local private IPv4
-addresses. For each advertised LAN port, pin a credential-free WebSocket
+Skip waiting listeners. Require an active RFC 1918 address among the
+Bonjour answers. Ignore extra loopback or link-local results only if those
+addresses are assigned to this machine. Reject every foreign address and
+other non-private result. Never use the ignored addresses for a probe.
+For each advertised LAN port, pin a credential-free WebSocket
 probe to a resolved listener from the same authenticated daemon status.
 Present the exact Bonjour authority, refuse redirects, and require a valid
 upgrade followed by a Paseo password challenge. Any failure prevents
