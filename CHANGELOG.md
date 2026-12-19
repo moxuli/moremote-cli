@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.22 — 2026-12-19
+
+- Diagnose whether this computer is ready for local pairing without revealing pairing material, and accept local-only Bonjour aliases alongside a verified private listener.
+
 - Check the Bonjour hostname and password challenge before issuing a LAN code. A refused WebSocket upgrade now explains how to allow the computer's name in Paseo.
 
 - Show one private Paseo host QR and link with available Tailscale routes and an optional LAN hostname. The app verifies direct routes against a private, 15-minute address record. Manual notification pairing is unchanged.
