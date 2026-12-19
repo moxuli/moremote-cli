@@ -15,6 +15,11 @@ The [event-driven delivery decision](decisions/0002-event-driven-delivery.md)
 records why idle queue reads were removed, why notification actions open the
 conversation, and why terminal activities can use an already verified title.
 
+## Public 0.1.22 — 2026-12-19 UTC
+
+[Release and verification](releases/v0.1.22.md): private host codes with
+Tailscale and LAN routes, and verified local pairing readiness.
+
 ## Public 0.1.21 — 2026-12-17 UTC
 
 [Release and verification](releases/v0.1.21.md): sub-agents never alert the
