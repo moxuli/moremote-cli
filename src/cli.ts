@@ -18,7 +18,7 @@ import {runSupervisor,stopManagedRuntime} from './supervisor.js';
 import {OperationJournal} from './journal.js';
 const VERSION=await packageVersion();
 import {installEnrollment} from './install-enrollment.js';
-import {requestWindowsPermission,windowsStatus} from './windows-notifications.js';
+import {controlStatus,requestWindowsPermission,windowsStatus} from './windows-notifications.js';
 import {DEFAULT_API_ORIGIN} from './local-enrollment.js';
 const HELP=`MoRemote CLI ${VERSION} — optional Paseo 0.15.3 enhancement
 Usage: moremote-cli <command> [options]
@@ -88,7 +88,7 @@ async function main(){
    const code=paseoAuthError(error)??'OFFICIAL_CONNECTION_FAILED';
    checks.push({name:'official-read-only-connection',ok:false,code,...accessHint(code)});
   }finally{await official?.close()}}console.log(JSON.stringify({ok:checks.every(c=>c.ok),checks},null,2));if(checks.some(c=>!c.ok))process.exitCode=1;return}
- if(action==='status'){const runtime=await requestControl(dir,'status');const installed=selected?false:await packageManaged();console.log(JSON.stringify({version:VERSION,configured:!!config.target,paseoStartup:paseoStartup(config),cloudEnabled:config.cloudEnabled,apiOrigin:config.apiOrigin||null,pairings:config.pairs.map(p=>({pairId:p.pairId,apiOrigin:p.apiOrigin||config.apiOrigin||null,active:p.active,revokedAt:p.revokedAt||null,expiresAt:p.expiresAt||null})),runtime,...windowsStatus(dir,runtime),service:await serviceStatus(definition),updates:selected??{enabled:installed,reason:installed?'MANAGED_BOOTSTRAP_REQUIRED':'SOURCE_CHECKOUT_MANUAL'}},null,2));return}
+ if(action==='status'){const control=await controlStatus(dir);const installed=selected?false:await packageManaged();console.log(JSON.stringify({version:VERSION,configured:!!config.target,paseoStartup:paseoStartup(config),cloudEnabled:config.cloudEnabled,apiOrigin:config.apiOrigin||null,pairings:config.pairs.map(p=>({pairId:p.pairId,apiOrigin:p.apiOrigin||config.apiOrigin||null,active:p.active,revokedAt:p.revokedAt||null,expiresAt:p.expiresAt||null})),...control,service:await serviceStatus(definition),updates:selected??{enabled:installed,reason:installed?'MANAGED_BOOTSTRAP_REQUIRED':'SOURCE_CHECKOUT_MANUAL'}},null,2));return}
  if(action==='run'){if(runtimeHasLiveOwner(dir))throw Error('CLI_ALREADY_RUNNING');if(process.env.MOREMOTE_MANAGED_CHILD){try{await runRuntime(dir,VERSION)}finally{if(process.connected)process.disconnect()}return}if(selected||await packageManaged()){await ensureManaged(dir);try{process.exitCode=await runSupervisor(dir)}finally{if(process.connected)process.disconnect()}}else await runRuntime(dir,VERSION);return}
  if(action==='stop'){await stopOwned(dir,definition);console.log('MoRemote CLI stopped; official Paseo unchanged.');return}
  if(action==='service-install'&&args.yes)await assertServiceRewritable(definition);
@@ -97,7 +97,7 @@ async function main(){
   const permission=await requestWindowsPermission(dir,'setup');
   if(permission.state!=='ordinary'&&permission.state!=='unknown'){
    console.log(JSON.stringify({notificationPermission:permission}));
-   if(permission.state!=='granted'&&permission.state!=='ready')process.exitCode=1;
+   if(!['granted','ready','restored-limited'].includes(permission.state))process.exitCode=1;
    return;
   }
   const lingerEnabled=await installEnrollment(dir);

@@ -5,10 +5,10 @@ import {OfficialClient} from './official-client.js';
 import {assertServiceRewritable,currentDefinition,installService,stopService} from './service.js';
 import {stopManagedRuntime} from './supervisor.js';
 
-export async function installEnrollment(dir:string, beforeHighest?:()=>Promise<void>) {
+export async function installEnrollment(dir:string, beforeHighest?:()=>Promise<void>,restoreLimited=false) {
  const entry=fileURLToPath(new URL('../bin/moremote-cli.js',import.meta.url));
  const definition=currentDefinition(entry,dir);
- await assertServiceRewritable(definition,!!beforeHighest);
+ await assertServiceRewritable(definition,!!beforeHighest||restoreLimited);
  let preparedEntry:string|undefined;
  let lingerEnabled:boolean|null=null;
  await setupEnrollment(dir,{
@@ -23,7 +23,7 @@ export async function installEnrollment(dir:string, beforeHighest?:()=>Promise<v
   install:async()=>{
    if(!preparedEntry)throw Error('SETUP_CAPABILITY_REQUIRED');
    await beforeHighest?.();
-   ({lingerEnabled}=await installService(currentDefinition(preparedEntry,dir),!!beforeHighest));
+   ({lingerEnabled}=await installService(currentDefinition(preparedEntry,dir),beforeHighest?'highest':restoreLimited?'restore-limited':'ordinary'));
   }
  });
  return lingerEnabled;

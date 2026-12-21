@@ -2,7 +2,7 @@ import {basename,dirname,join} from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {privateDirectory,privateManagedDirectory} from './config.js';
-import {managedEntry,stagePackage,command} from './service.js';
+import {currentDefinition,managedEntry,stagePackage,command,windowsTaskLevel} from './service.js';
 import {PACKAGE,CHECK_INTERVAL,exactVersion,initialUpdateState,readUpdateState,writeUpdateState,updateLock,autoUpdateDisabled,disableAutoUpdate} from './update-state.js';
 import {inspectResource} from './resources.js';
 export {readUpdateState} from './update-state.js';
@@ -12,14 +12,22 @@ export async function packageManaged(){
  if(basename(root)!=='moremote'||basename(dirname(root))!=='@moxuli'||basename(dirname(dirname(root)))!=='node_modules')return false;
  inspectResource(root,'directory',false,false);inspectResource(join(root,'package.json'),'file',false,false);await packageVersion();return true;
 }
-export async function compatibleEntry(entry:string){
+export async function elevatedTaskGuard(dir:string,bootstrap:string){
+ if(process.platform!=='win32'||!inspectResource(join(dir,'moremote-cli-task.xml'),'file',true))return false;
+ const entry=join(dirname(await managedEntry(dir,bootstrap)),'moremote-service.js');
+ const level=await windowsTaskLevel(currentDefinition(entry,dir));
+ return level!=='absent'&&level!=='limited';
+}
+
+export async function compatibleEntry(entry:string,requireStartupGuard=false){
  const pkg=JSON.parse(await readFile(join(dirname(dirname(entry)),'package.json'),'utf8'));
+ if(requireStartupGuard&&pkg.moremote?.windowsNotificationPermission!==1)return false;
  return pkg.moremote?.updateProtocol===1&&pkg.moremote?.journalSchema===1&&pkg.moremote?.wireProtocol===1;
 }
 async function selectCandidate(dir:string,version:string,manual:boolean){
  const state=readUpdateState(dir)!;const entry=await stagePackage(dir,version);
  if(version!==state.active){state.pending=version;state.pendingManual=manual;delete state.manualRequired;
-  if(!await compatibleEntry(entry)){state.manualRequired=version;state.error='UPDATE_MANUAL_COMPATIBILITY_REQUIRED'}
+  if(!await compatibleEntry(entry,await elevatedTaskGuard(dir,state.bootstrap))){state.manualRequired=version;state.error='UPDATE_MANUAL_COMPATIBILITY_REQUIRED'}
  }
  else{delete state.pending;delete state.pendingManual;delete state.manualRequired}
  if(autoUpdateDisabled(dir))state.enabled=false;return state;

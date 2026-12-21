@@ -117,3 +117,35 @@ test('an elevated or unverified Windows process never starts Paseo',async()=>{
  assert.equal(await allowPaseoStartup('win32',async()=>false),true);
  assert.equal(await allowPaseoStartup('darwin',async()=>{throw Error()}),true);
 });
+
+test('a normal worker never requests UAC to repair an existing highest task',async()=>{
+ const {normalTaskRepair}=await import('../src/windows-permission.ts');
+ assert.equal(normalTaskRepair('limited','highest',false),'manual-repair');
+ assert.equal(normalTaskRepair('elevated','highest',false),'restore-limited');
+ assert.equal(normalTaskRepair('limited','highest',true),'ready');
+ assert.equal(normalTaskRepair('limited','limited',false),'ordinary');
+});
+test('a limited legacy version cannot be selected for elevated Windows startup',async t=>{
+ const {compatibleEntry}=await import('../src/updater.ts');
+ const {writeFile}=await import('node:fs/promises');
+ const f=await fixture(t);
+ const path=join(f.dir,'bin','fixture.js');
+ const moremote={updateProtocol:1,journalSchema:1,wireProtocol:1};
+ await writeFile(join(f.dir,'package.json'),JSON.stringify({moremote}));
+ assert.equal(await compatibleEntry(path,true),false);
+ assert.equal(await compatibleEntry(path,false),true);
+ await writeFile(join(f.dir,'package.json'),JSON.stringify({moremote:{...moremote,windowsNotificationPermission:1}}));
+ assert.equal(await compatibleEntry(path,true),true);
+});
+test('Windows status still shows refusal when the prior runtime cannot be queried',async t=>{
+ const {controlStatus}=await import('../src/windows-notifications.ts');
+ const f=await fixture(t,limited,'declined');
+ await f.run();
+ const query=async()=>{throw Error('sensitive fixture path')};
+ const result=await controlStatus(f.dir,'win32',query);
+ assert.equal(result.runtime,null);
+ assert.equal(result.runtimeUnavailable,true);
+ assert.equal(result.notificationPermission.state,'declined');
+ assert.ok(!JSON.stringify(result).includes('sensitive'));
+ await assert.rejects(controlStatus(f.dir,'linux',query));
+});

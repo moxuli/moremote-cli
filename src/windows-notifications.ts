@@ -12,7 +12,7 @@ import {assertServiceRewritable,command,currentDefinition,managedEntry,promoteWi
 import {stopManagedRuntime} from './supervisor.js';
 import {readUpdateState} from './update-state.js';
 import {packageManaged,packageVersion} from './updater.js';
-import {eligibleUpgrade,currentAttempt,finishPermission,notificationStatus,permissionFlow,readPermission,type Mode} from './windows-permission.js';
+import {normalTaskRepair,eligibleUpgrade,currentAttempt,finishPermission,notificationStatus,permissionFlow,readPermission,type Mode} from './windows-permission.js';
 import {isWindowsAdministrator,inspectProcess,requestUac,type Approval} from './windows-uac.js';
 
 async function taskDefinition(dir:string) {
@@ -22,8 +22,18 @@ async function taskDefinition(dir:string) {
  return currentDefinition(entry,dir);
 }
 
-export function windowsStatus(dir:string,rt?:Record<string,unknown>|null) {
- if(process.platform!=='win32')return {};
+export async function controlStatus(dir:string,platform=process.platform,query=requestControl) {
+ let runtime;
+ try{runtime=await query(dir,'status')}
+ catch(error){
+  if(platform!=='win32')throw error;
+  return {runtime:null,runtimeUnavailable:true,...windowsStatus(dir,null,platform)};
+ }
+ return {runtime,...windowsStatus(dir,runtime,platform)};
+}
+
+export function windowsStatus(dir:string,rt?:Record<string,unknown>|null,platform=process.platform) {
+ if(platform!=='win32')return {};
  try{return {notificationPermission:notificationStatus(readPermission(dir),rt)}}
  catch{return {notificationPermission:{state:'unknown'}}}
 }
@@ -52,7 +62,21 @@ export async function requestWindowsPermission(dir:string,mode:Mode) {
  const info=await probe(config).catch(()=>undefined);
  if(info?.worker!=='elevated'){
   // No unverified fallback may tear down a working installation.
-  if(mode==='setup')await preflight(config);
+  if(mode==='setup'){
+   await preflight(config);
+   if(info){
+    const task=await windowsTaskLevel(await taskDefinition(dir));
+    const live=task==='highest'?await requestControl(dir,'status').catch(()=>null):null;
+    const repair=normalTaskRepair(info.caller,task,!!(live?.eventSubscriptionReady&&config.cloudEnabled&&config.localEnrollment));
+    if(repair==='manual-repair')return {state:repair,code:'COMPANION_TASK_REPAIR_REQUIRED',
+     hint:'The existing login task runs as administrator. Run setup from an administrator terminal to restore limited privileges.'};
+    if(repair==='restore-limited'){
+     await installEnrollment(dir,undefined,true);
+     return {state:'restored-limited'};
+    }
+    if(repair==='ready')return notificationStatus('ready');
+   }
+  }
   return notificationStatus(info?'ordinary':'unknown');
  }
  const def=await taskDefinition(dir);

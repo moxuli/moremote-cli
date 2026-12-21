@@ -313,12 +313,13 @@ function stockWindowsLauncher(def:ServiceDefinition,content:string){
   &&args===[node,entry,'run','--data-dir',dirname(def.path)].map(windowsArg).join(' ')
   &&content===withWindowsAction(def.content,command,args);
 }
-export function installService(def:ServiceDefinition,highest=false):Promise<ServiceInstallResult>{
- return withWindowsTaskLock(def,()=>installRegistration(def,highest));
+type RegistrationMode='ordinary'|'highest'|'restore-limited';
+export function installService(def:ServiceDefinition,mode:RegistrationMode='ordinary'):Promise<ServiceInstallResult>{
+ return withWindowsTaskLock(def,()=>installRegistration(def,mode));
 }
-async function installRegistration(def:ServiceDefinition,highest:boolean):Promise<ServiceInstallResult>{
+async function installRegistration(def:ServiceDefinition,mode:RegistrationMode):Promise<ServiceInstallResult>{
  const status=await serviceStatus(def);requireKnown(status);
- const expected=await assertServiceRewritable(def,highest);
+ const expected=await assertServiceRewritable(def,mode!=='ordinary');
  await access(def.entry);
  if(def.platform==='win32')await verifyWindowsLauncher(dirname(def.path));
  if(status.registration==='registered')await stopRegistration(def);
@@ -334,7 +335,7 @@ async function installRegistration(def:ServiceDefinition,highest:boolean):Promis
    return {lingerEnabled:missing(error)?null:false};
   }
  }
- await registerWindowsService(def,highest);return {lingerEnabled:null};
+ await registerWindowsService(def,mode==='highest');return {lingerEnabled:null};
 }
 export function stopService(def:ServiceDefinition):Promise<void>{
  return withWindowsTaskLock(def,()=>stopRegistration(def));

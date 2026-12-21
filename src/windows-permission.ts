@@ -100,3 +100,11 @@ export function eligibleUpgrade(state:Selection|undefined,version:string,config:
  return !!state&&state.enabled&&state.active===version&&!!state.previous&&state.previous!==version&&
   !state.activating&&!state.pending&&state.failed!==version&&config.cloudEnabled&&!config.target;
 }
+
+// A normal worker never needs a new grant. Do not stop a working elevated
+// task just because setup was repeated from a limited terminal.
+export function normalTaskRepair(caller:Probe['caller'],task:Probe['task'],ready:boolean) {
+ if(task!=='highest')return 'ordinary';
+ if(ready)return 'ready';
+ return caller==='elevated'?'restore-limited':'manual-repair';
+}

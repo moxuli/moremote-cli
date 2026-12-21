@@ -109,3 +109,11 @@ A failed Windows privilege check also disables daemon startup for that runtime.
 The approved upgrade helper owns completion and the parent returns from UAC
 launch immediately, allowing the old runtime to drain. Repeating an update to
 the active version is not a new activation and cannot trigger a prompt.
+
+A managed elevated task requires the Windows startup guard during selection
+and activation. Older incompatible versions stay pending for manual review.
+If Paseo now runs with limited privileges, explicit setup never requests UAC.
+It preserves a healthy installation or, from an already elevated terminal,
+can restore a stopped task to limited privileges. An unelevated terminal
+reports a manual repair requirement. When an old runtime cannot answer,
+Windows status still exposes the decision with `runtimeUnavailable: true`.

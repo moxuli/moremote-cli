@@ -1,7 +1,7 @@
 import {spawn,type ChildProcess} from 'node:child_process';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {managedEntry} from './service.js';
-import {checkForUpdate,compatibleEntry} from './updater.js';
+import {checkForUpdate,compatibleEntry,elevatedTaskGuard} from './updater.js';
 import {readUpdateState,writeUpdateState,updateLock,supervisorStopRequested,requestSupervisorStop,supervisorRunning} from './update-state.js';
 import {requestControl,runtimeHasLiveOwner} from './control.js';
 
@@ -76,7 +76,7 @@ export async function runSupervisor(dir:string,timing:{pollMs?:number;startupGra
     try{await updateLock(dir,async()=>{
      state=readUpdateState(dir)!;if(!state.pending||!state.enabled||state.manualRequired)return;
      const candidate=state.pending;const entry=await managedEntry(dir,candidate);
-     if(!await compatibleEntry(entry)){state.manualRequired=candidate;state.error='UPDATE_MANUAL_COMPATIBILITY_REQUIRED';writeUpdateState(dir,state);return}
+     if(!await compatibleEntry(entry,await elevatedTaskGuard(dir,state.bootstrap))){state.manualRequired=candidate;state.error='UPDATE_MANUAL_COMPATIBILITY_REQUIRED';writeUpdateState(dir,state);return}
      state.activating=candidate;writeUpdateState(dir,state);
      await drainRuntime(runtime);if(supervisorStopRequested(dir))stop();if(stopping){delete state.activating;writeUpdateState(dir,state);return}
      state=readUpdateState(dir)!;if(!state.enabled){delete state.activating;writeUpdateState(dir,state);await resumeActive(state.active);return}
