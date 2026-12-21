@@ -15,6 +15,11 @@ The [event-driven delivery decision](decisions/0002-event-driven-delivery.md)
 records why idle queue reads were removed, why notification actions open the
 conversation, and why terminal activities can use an already verified title.
 
+## Public 0.1.23 — 2026-12-21 UTC
+
+[Release and verification](releases/v0.1.23.md) covers local owner IPC on
+Paseo 0.22, legacy listener support and explicit authentication failures.
+
 ## Public 0.1.22 — 2026-12-19 UTC
 
 [Release and verification](releases/v0.1.22.md): private host codes with
