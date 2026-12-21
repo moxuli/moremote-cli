@@ -1,9 +1,11 @@
 import {randomUUID} from 'node:crypto';
 import {renameSync} from 'node:fs';
-import {join} from 'node:path';
-import {privateDirectory,privateManagedDirectory} from './config.js';
+import {dirname,join} from 'node:path';
+import {loadConfig,privateDirectory,privateManagedDirectory} from './config.js';
 import {createPrivateFile,hasCode,inspectResource,readPrivateText,removeOwnedResource} from './resources.js';
-import {managedRoot,updateLock} from './update-state.js';
+import {managedEntry} from './service.js';
+import {compatibleEntry} from './updater.js';
+import {managedRoot,updateLock,readUpdateState,writeUpdateState} from './update-state.js';
 
 export type Mode='setup'|'upgrade';
 export type Probe={
@@ -107,4 +109,20 @@ export function normalTaskRepair(caller:Probe['caller'],task:Probe['task'],ready
  if(task!=='highest')return 'ordinary';
  if(ready)return 'ready';
  return caller==='elevated'?'restore-limited':'manual-repair';
+}
+
+// UAC can stay open while a retained supervisor stages a different candidate.
+// The task must start the guarded supervisor before the writer is released.
+export async function withGuardedUpgrade(dir:string,version:string,promote:(entry:string)=>Promise<void>){
+ return updateLock(dir,async()=>{
+  const state=readUpdateState(dir);
+  if(!state||!eligibleUpgrade(state,version,await loadConfig(dir)))throw Error('UPGRADE_CHANGED');
+  const entry=await managedEntry(dir,version);
+  if(!await compatibleEntry(entry,true))throw Error('WINDOWS_STARTUP_GUARD_REQUIRED');
+  const supervisor=join(dirname(entry),'moremote-service.js');
+  inspectResource(supervisor,'file',false,false);
+  await promote(supervisor);
+  state.bootstrap=version;
+  writeUpdateState(dir,state);
+ });
 }

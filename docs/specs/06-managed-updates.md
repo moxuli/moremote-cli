@@ -98,8 +98,9 @@ Rollback, discovery, foreground runs and normal login do not ask.
 The local worker, account and session must match. Explicit targets and
 unknown privilege levels cannot authorize elevation. The pending receipt
 precedes the standard Windows RunAs operation. The helper rechecks the account,
-worker, pinned daemon and task. Upgrades change only the existing matching
-login task's run level and restart that companion. The retained XML stays
+worker, pinned daemon and task. Upgrades change the matching login task's run level, bind its action
+to the guarded supervisor and restart that companion. Selection and queue
+checks share the update writer lock with the supervisor change. The retained XML stays
 compatible with existing readers. A declined, failed or interrupted attempt
 is never automatically retried. Explicit setup can request a new decision.
 Approval elevates the managed companion and its future updates at login.

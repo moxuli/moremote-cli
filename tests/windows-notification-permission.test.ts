@@ -149,3 +149,35 @@ test('Windows status still shows refusal when the prior runtime cannot be querie
  assert.ok(!JSON.stringify(result).includes('sensitive'));
  await assert.rejects(controlStatus(f.dir,'linux',query));
 });
+
+test('an upgrade queued during consent cancels promotion, and a safe promotion pins the guarded bootstrap',async t=>{
+ const {withGuardedUpgrade}=await import('../src/windows-permission.ts');
+ const {initialUpdateState,writeUpdateState,readUpdateState,updateLock}=await import('../src/update-state.ts');
+ const {privateManagedDirectory,saveConfig,loadConfig}=await import('../src/config.ts');
+ const {mkdir,writeFile}=await import('node:fs/promises');
+ const {dir}=await fixture(t);
+ const version='0.2.1',root=join(dir,'managed');
+ await privateManagedDirectory(root);
+ await saveConfig(dir,{...await loadConfig(dir),cloudEnabled:true});
+ const pkg=join(root,'versions',version,'node_modules','@moxuli','moremote');
+ for(const sub of ['bin','dist'])await mkdir(join(pkg,sub),{recursive:true,mode:0o700});
+ const entry=join(pkg,'bin','moremote-service.js');
+ for(const name of [entry,join(pkg,'bin','moremote-cli.js'),join(pkg,'dist','cli.js')])await writeFile(name,'',{mode:0o600});
+ const manifest={name:'@moxuli/moremote',version,moremote:{updateProtocol:1,wireProtocol:1,journalSchema:1,windowsNotificationPermission:1}};
+ await writeFile(join(pkg,'package.json'),JSON.stringify(manifest),{mode:0o600});
+ const state={...initialUpdateState('0.1.5'),active:version,previous:'0.1.23'};
+ let applied=0;
+ const promote=()=>withGuardedUpgrade(dir,version,async target=>{
+  assert.equal(target,entry);
+  await assert.rejects(updateLock(dir,async()=>{}),/UPDATE_BUSY/);
+  applied++;
+ });
+ writeUpdateState(dir,{...state,pending:'0.1.23'});
+ await assert.rejects(promote(),/UPGRADE_CHANGED/);
+ assert.equal(readUpdateState(dir)?.bootstrap,'0.1.5');
+ assert.equal(applied,0);
+ writeUpdateState(dir,state);
+ await promote();
+ assert.equal(applied,1);
+ assert.equal(readUpdateState(dir)?.bootstrap,version);
+});

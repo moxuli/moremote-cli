@@ -88,16 +88,23 @@ if ((Normalize-Task $registered.Definition.XmlText) -ceq (Normalize-Task $target
 }
 
 // Compare every other setting, including account, trigger and action.
-export function windowsNotificationTask(xml:string, promote=false) {
+export function windowsNotificationTask(xml:string, successor?:string) {
   return readTask(xml,true) + `
 $baseline.Principal.RunLevel = $principal.RunLevel
 if ((Normalize-Task $baseline.XmlText) -cne (Normalize-Task $original)) { return }
 if ($principal.RunLevel -eq 1) { [Console]::WriteLine('highest'); return }
 if ($principal.RunLevel -ne 0) { return }
-` + (promote ? `
+` + (successor ? `
+$target = $scheduler.NewTask(0)
+$target.XmlText = ${literal(successor)}
+if ($definition.RegistrationInfo.URI -ceq $task.Path) { $target.RegistrationInfo.URI = $task.Path }
+$target.Principal.RunLevel = 1
+$definition.Actions.Item(1).Path = $target.Actions.Item(1).Path
+$definition.Actions.Item(1).Arguments = $target.Actions.Item(1).Arguments
+$definition.Principal.RunLevel = 1
+if ((Normalize-Task $definition.XmlText) -cne (Normalize-Task $target.XmlText)) { return }
 $current = $folder.GetTask('MoRemoteCLI')
 if (!$current.Enabled -or $current.Definition.XmlText -cne $original) { return }
-$definition.Principal.RunLevel = 1
 $registered = $folder.RegisterTaskDefinition('MoRemoteCLI', $definition, 52, $sid, $null, 3, $null)
 if ((Normalize-Task $registered.Definition.XmlText) -ceq (Normalize-Task $definition.XmlText)) {
   [Console]::WriteLine('highest')

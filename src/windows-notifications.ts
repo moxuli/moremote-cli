@@ -12,7 +12,7 @@ import {assertServiceRewritable,command,currentDefinition,managedEntry,promoteWi
 import {stopManagedRuntime} from './supervisor.js';
 import {readUpdateState} from './update-state.js';
 import {packageManaged,packageVersion} from './updater.js';
-import {normalTaskRepair,eligibleUpgrade,currentAttempt,finishPermission,notificationStatus,permissionFlow,readPermission,type Mode} from './windows-permission.js';
+import {withGuardedUpgrade,normalTaskRepair,eligibleUpgrade,currentAttempt,finishPermission,notificationStatus,permissionFlow,readPermission,type Mode} from './windows-permission.js';
 import {isWindowsAdministrator,inspectProcess,requestUac,type Approval} from './windows-uac.js';
 
 async function taskDefinition(dir:string) {
@@ -156,13 +156,15 @@ async function applyApproval(input:Approval,config:Config,serverId:string) {
   await revalidate(input);
   await installEnrollment(dir,async()=>{await revalidate(input)});
  }else{
-  const latest=await revalidate(input);
-  const version=await packageVersion();
-  if(level!=='limited'||!eligibleUpgrade(readUpdateState(dir),version,latest.config))throw Error('UPGRADE_CHANGED');
-  await promoteWindowsTask(def);
-  await stopService(def);
-  await stopManagedRuntime(dir);
-  if(await windowsTaskLevel(def)!=='highest')throw Error('TASK_ELEVATION_FAILED');
+  if(level!=='limited')throw Error('UPGRADE_CHANGED');
+  await withGuardedUpgrade(dir,await packageVersion(),async entry=>{
+   await revalidate(input);
+   const next=currentDefinition(entry,dir);
+   await promoteWindowsTask(def,next);
+   await stopService(next);
+   await stopManagedRuntime(dir);
+   if(await windowsTaskLevel(next)!=='highest')throw Error('TASK_ELEVATION_FAILED');
+  });
   await command('schtasks',['/Run','/TN','\\MoRemoteCLI']);
  }
  if(await windowsTaskLevel(await taskDefinition(dir))!=='highest')throw Error('TASK_ELEVATION_FAILED');

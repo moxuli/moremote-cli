@@ -262,11 +262,15 @@ export async function windowsTaskLevel(def:ServiceDefinition) {
  return level==='limited'||level==='highest'?level:'modified' as const;
 }
 
-export async function promoteWindowsTask(def:ServiceDefinition){
+export async function promoteWindowsTask(def:ServiceDefinition,next:ServiceDefinition){
  await withWindowsTaskLock(def,async()=>{
   if(await windowsTaskLevel(def)!=='limited')throw Error('SERVICE_DEFINITION_MODIFIED');
-  const result=await runWindowsScript(windowsNotificationTask(def.content,true));
-  if(result.trim()!=='highest'||await windowsTaskLevel(def)!=='highest')throw Error('TASK_ELEVATION_FAILED');
+  if(next.path!==def.path||next.platform!=='win32')throw Error('SERVICE_DEFINITION_MODIFIED');
+  await verifyWindowsLauncher(dirname(next.path));
+  const result=await runWindowsScript(windowsNotificationTask(def.content,next.content));
+  if(result.trim()!=='highest')throw Error('TASK_ELEVATION_FAILED');
+  if(def.content!==next.content)await writeDefinition(next,def.content);
+  if(await windowsTaskLevel(next)!=='highest')throw Error('TASK_ELEVATION_FAILED');
  });
 }
 
