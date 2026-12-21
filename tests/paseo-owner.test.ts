@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { readFile, chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocketServer } from 'ws';
 import { wrapSessionMessage } from '@getpaseo/protocol/messages';
+import { paseoConnection } from '../src/paseo-connection.ts';
 import { OfficialClient } from '../src/official-client.ts';
 import { openLocalClient } from '../src/host-code.ts';
 import { saveConfig, type Config } from '../src/config.ts';
@@ -101,6 +102,22 @@ test('local Paseo authentication across the 0.22 upgrade', { timeout: 25000 }, a
   });
   await t.test('an explicit target still uses its selected transport',async () => {
     await assert.rejects(subscribe({...config,target:listen}),{name:'DaemonAuthenticationError'});
+  });
+  await t.test('a pipe target cannot silently connect to localhost TCP',async () => {
+    assert.throws(()=>paseoConnection({...config,target:'pipe://localhost'}),/INVALID_PASEO_PIPE/);
+    if (windows) {
+      await subscribe({...config,target:endpoint});
+      await subscribe({...config,target:'pipe://'+endpoint});
+    }
+  });
+  await t.test('a matching Linux boot survives suspended time', {skip:process.platform!=='linux'},async () => {
+    const bootId = (await readFile('/proc/sys/kernel/random/boot_id','utf8')).trim();
+    await publish({bootId});
+    await writeFile(join(root,'worker-owner-endpoint.json'),JSON.stringify({
+      pid:process.pid,supervisorPid:lock.pid,serverId,ownerEndpoint:endpoint,startedAt:new Date(0).toISOString(),bootId
+    }));
+    await subscribe();
+    await rm(join(root,'worker-owner-endpoint.json'));
   });
   await t.test('unsafe owner advertisements never redirect to TCP',async () => {
     await publish({ownerEndpoint:listen});

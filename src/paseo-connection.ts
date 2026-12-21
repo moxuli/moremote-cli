@@ -7,6 +7,7 @@ import {createHostClient, parseHostTarget} from '@getpaseo/client/node';
 import {getDaemonAuthFailureReason} from '@getpaseo/client/internal/daemon-client';
 import {normalizeLoopbackToLocalhost, parseConnectionUri} from '@getpaseo/protocol/daemon-endpoints';
 import type {Config} from './config.js';
+import {currentLinuxBootId} from './paseo-startup.js';
 import {hasCode, inspectResource, readPrivateText} from './resources.js';
 
 type RecordFields = Record<string, unknown>;
@@ -28,16 +29,21 @@ function workerEndpoint(home:string, lock:RecordFields) {
       typeof worker.pid !== 'number' || !Number.isSafeInteger(worker.pid) || worker.pid <= 1 ||
       typeof worker.startedAt !== 'string') return;
   const start = Date.parse(worker.startedAt);
-  if (!Number.isFinite(start) || start < Date.now()-uptime()*1000-5000 ||
-      (lock.bootId && worker.bootId && lock.bootId !== worker.bootId)) return;
+  if (!Number.isFinite(start)) return;
+  const boot = currentLinuxBootId();
+  if (boot && worker.bootId) {
+    if (boot !== worker.bootId || (lock.bootId && lock.bootId !== boot)) return;
+  } else if (start < Date.now()-uptime()*1000-5000) return;
   try { process.kill(worker.pid,0); } catch { return; }
   return worker.ownerEndpoint;
 }
 
+const ownerPipe = /^\\\\\.\\pipe\\paseo-owner-[0-9a-f]{32}$/;
+
 function checkOwnerEndpoint(home:string, endpoint:unknown):string {
   if (typeof endpoint === 'string') {
     if (process.platform === 'win32') {
-      if (/^\\\\\.\\pipe\\paseo-owner-[0-9a-f]{32}$/.test(endpoint)) return endpoint;
+      if (ownerPipe.test(endpoint)) return endpoint;
     } else {
       const hash = createHash('sha256').update(resolve(home)).digest('hex').slice(0,16);
       if (isAbsolute(endpoint) && Buffer.byteLength(endpoint) <= 103 &&
@@ -56,6 +62,12 @@ function checkOwnerEndpoint(home:string, endpoint:unknown):string {
 class OwnerAgent extends Agent {
   constructor(private readonly endpoint:string) { super(); }
   override createConnection() { return createConnection({path:this.endpoint}); }
+}
+
+function ipcConnection(endpoint:string) {
+  const agent = new OwnerAgent(endpoint);
+  // Only the WebSocket path and Host header come from this URL.
+  return {target:'ws://localhost/ws',auth:{webSocketAgent:()=>agent}};
 }
 
 function listener(lock:RecordFields) {
@@ -79,9 +91,7 @@ export function paseoConnection(config:Config, localOnly=false) {
   if (!config.target && lock) {
     const endpoint = lock.ownerEndpoint ?? workerEndpoint(home,lock);
     if (endpoint !== undefined) {
-      const agent = new OwnerAgent(checkOwnerEndpoint(home,endpoint));
-      // The URL supplies only the WebSocket path and Host header.
-      return {target:'ws://localhost/ws', auth:{webSocketAgent:()=>agent}, transport:'owner-ipc'} as const;
+      return {...ipcConnection(checkOwnerEndpoint(home,endpoint)),transport:'owner-ipc'} as const;
     }
   }
   const target = config.target || listener(lock!);
@@ -93,6 +103,13 @@ export function paseoConnection(config:Config, localOnly=false) {
   }
   const password = selected.password || process.env.PASEO_PASSWORD;
   const auth = password ? {password} : {localCredential:()=>legacyCredential(home,target)};
+  if (selected.kind === 'socket' && selected.socketPath && selected.url.startsWith('ws:')) {
+    const path = selected.socketPath;
+    if (process.platform !== 'win32' || !/^\\\\\.\\pipe\\[^\\/:\x00-\x1f]+$/.test(path)) throw Error('INVALID_PASEO_PIPE');
+    const ipc = ipcConnection(path);
+    return {...ipc,auth:{...ipc.auth,...(ownerPipe.test(path)?{}:auth)},
+      transport:config.target?'explicit':'listener'} as const;
+  }
   return {target,auth,transport:config.target?'explicit':'listener'} as const;
 }
 

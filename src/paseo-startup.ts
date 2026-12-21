@@ -106,7 +106,7 @@ export function canManageLocalPaseo(config: Config): boolean {
   return true;
 }
 
-function currentLinuxBootId(): string | null {
+export function currentLinuxBootId(): string | null {
   if (process.platform !== 'linux') return null;
   try {
     return readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() || null;
