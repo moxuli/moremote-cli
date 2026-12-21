@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Notify for conversations in workspaces without a project. Paseo 0.22 hides them from clients that do not opt in; the companion now opts in and uses the official 0.22.2 client.
+
 ## 0.1.23 — 2026-12-21
 
 - Restore local notification delivery after upgrading to Paseo 0.22. The companion uses the private owner socket by default and keeps the previous listener for older daemons.

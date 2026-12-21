@@ -5,6 +5,7 @@ import {uptime} from 'node:os';
 import {basename, dirname, isAbsolute, join, resolve} from 'node:path';
 import {createHostClient, parseHostTarget} from '@getpaseo/client/node';
 import {getDaemonAuthFailureReason} from '@getpaseo/client/internal/daemon-client';
+import {CLIENT_CAPS} from '@getpaseo/protocol/client-capabilities';
 import {normalizeLoopbackToLocalhost, parseConnectionUri} from '@getpaseo/protocol/daemon-endpoints';
 import type {Config} from './config.js';
 import {currentLinuxBootId} from './paseo-startup.js';
@@ -113,9 +114,20 @@ export function paseoConnection(config:Config, localOnly=false) {
   return {target,auth,transport:config.target?'explicit':'listener'} as const;
 }
 
+/** Paseo 0.22 hides projectless workspaces, their agents and their attention from
+ * clients that do not opt in; every connection, routed ones included, sends this.
+ * Older daemons ignore it. */
+export const PASEO_CLIENT_CAPABILITIES=Object.freeze({[CLIENT_CAPS.projectlessWorkspaces]:true});
+
 export function openPaseo(connection:ReturnType<typeof paseoConnection>, clientId:string, timeout:number) {
+  // The SDK takes the pre-0.22 local credential as a string. Read it when each
+  // connection opens: a restarted daemon rotates the file, and reconnect is off.
+  const {localCredential, ...auth} = connection.auth as typeof connection.auth & {localCredential?:()=>string|undefined};
+  const legacyLocalCredential = localCredential?.();
   return createHostClient(connection.target,{
-    clientId,clientType:'cli',appVersion:'moremote-cli/0.1.0',...connection.auth,
+    clientId,clientType:'cli',appVersion:'moremote-cli/0.1.0',...auth,
+    ...(legacyLocalCredential ? {legacyLocalCredential} : {}),
+    capabilities:PASEO_CLIENT_CAPABILITIES,
     reconnect:{enabled:false},connectTimeoutMs:timeout,logger:{debug(){},info(){},warn(){},error(){}},
   });
 }

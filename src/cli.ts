@@ -20,7 +20,7 @@ const VERSION=await packageVersion();
 import {setupEnrollment} from './setup.js';
 import {setupServiceEntry} from './setup-upgrade.js';
 import {DEFAULT_API_ORIGIN} from './local-enrollment.js';
-const HELP=`MoRemote CLI ${VERSION} — optional Paseo 0.15.3 enhancement
+const HELP=`MoRemote CLI ${VERSION} — optional Paseo enhancement
 Usage: moremote-cli <command> [options]
   setup --yes             Enable automatic enrollment and own background service
   configure [--target <official-target>] [--api-origin <https-origin>] [--cloud-on]
