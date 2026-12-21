@@ -284,7 +284,7 @@ async function registerWindowsService(def:ServiceDefinition,highest:boolean){
  await command('schtasks',['/Run','/TN',taskName]);
 }
 // Check before setup stops the existing service, and again at publication.
-export async function assertServiceRewritable(def:ServiceDefinition){
+export async function assertServiceRewritable(def:ServiceDefinition,allowHighest=false){
  const file=await ownedFile(def);
  if(!file)return null;
  const {content}=file;
@@ -292,7 +292,12 @@ export async function assertServiceRewritable(def:ServiceDefinition){
   ? content===def.content||!!windowsMigration(def,content)||stockWindowsLauncher(def,content)
   : stockPosixDefinition(def.platform,def.content,content);
  if(!stock)throw Error('SERVICE_DEFINITION_MODIFIED');
- if(def.platform==='win32')await registration(def,content,true);
+ if(def.platform==='win32'){
+  // Setup may have selected a new bootstrap since checking the previous
+  // managed task. Compare the original stock action before replacing it.
+  if(allowHighest&&await windowsTaskLevel({...def,content})==='highest')return content;
+  await registration(def,content,true);
+ }
  return content;
 }
 
@@ -313,7 +318,7 @@ export function installService(def:ServiceDefinition,highest=false):Promise<Serv
 }
 async function installRegistration(def:ServiceDefinition,highest:boolean):Promise<ServiceInstallResult>{
  const status=await serviceStatus(def);requireKnown(status);
- const expected=await assertServiceRewritable(def);
+ const expected=await assertServiceRewritable(def,highest);
  await access(def.entry);
  if(def.platform==='win32')await verifyWindowsLauncher(dirname(def.path));
  if(status.registration==='registered')await stopRegistration(def);

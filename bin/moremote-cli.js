@@ -19,7 +19,8 @@ async function main(){
  const currentPackage=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
  // A retained selected runtime can predate setup. The current capability-owning
  // package must handle that explicit migration instead of forwarding to old code.
- const currentSetup=action==='setup'&&currentPackage.moremote?.localEnrollment===1;
+ const permissionStatus=process.platform==='win32'&&action==='status'&&currentPackage.moremote?.windowsNotificationPermission===1;
+ const currentSetup=(action==='setup'||permissionStatus)&&currentPackage.moremote?.localEnrollment===1;
  // A fresh package can show a host code even if the background runtime predates it.
  // This read-only command never takes ownership of the running service.
  if(state&&action!=='host-code'&&action!=='doctor'&&!args.includes('--help')&&!process.env.MOREMOTE_MANAGED_CHILD){

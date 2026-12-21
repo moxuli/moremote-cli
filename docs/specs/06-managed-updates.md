@@ -103,3 +103,9 @@ login task's run level and restart that companion. The retained XML stays
 compatible with existing readers. A declined, failed or interrupted attempt
 is never automatically retried. Explicit setup can request a new decision.
 Approval elevates the managed companion and its future updates at login.
+
+A runtime at administrator level does not start Paseo on the user's behalf.
+A failed Windows privilege check also disables daemon startup for that runtime.
+The approved upgrade helper owns completion and the parent returns from UAC
+launch immediately, allowing the old runtime to drain. Repeating an update to
+the active version is not a new activation and cannot trigger a prompt.

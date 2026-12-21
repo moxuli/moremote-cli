@@ -79,3 +79,41 @@ test('concurrent activation and setup share a single permission request',async t
  assert.equal((await active).state,'granted');
  assert.deepEqual(f.calls,['upgrade']);
 });
+
+test('an upgrade releases the requester before the helper drains the old service',async t=>{
+ const f=await fixture(t);
+ let complete!:()=>Promise<unknown>;
+ const {finishPermission}=await import('../src/windows-permission.ts');
+ f.deps.request=async (_mode,attempt)=>{
+  complete=()=>finishPermission(f.dir,attempt,'granted');
+  return 'started';
+ };
+ assert.equal((await f.run('upgrade')).state,'pending');
+ assert.equal(readPermission(f.dir),'pending');
+ await complete();
+ assert.equal(readPermission(f.dir),'granted');
+});
+test('an existing highest-level task can be repaired by explicit setup only',async t=>{
+ const f=await fixture(t,{...limited,task:'highest'});
+ assert.equal((await f.run('upgrade')).state,'granted');
+ assert.deepEqual(f.calls,[]);
+ assert.equal((await f.run()).state,'granted');
+ assert.deepEqual(f.calls,['prepare','setup']);
+});
+test('only a committed upgrade with enabled notifications can ask',async()=>{
+ const {eligibleUpgrade}=await import('../src/windows-permission.ts');
+ const state={enabled:true,active:'0.2.1',previous:'0.2.0'};
+ const cfg={cloudEnabled:true};
+ assert.ok(eligibleUpgrade(state,'0.2.1',cfg));
+ for(const change of [{enabled:false},{active:'0.2.0'},{previous:'0.2.1'},{activating:'0.2.1'},{failed:'0.2.1'},{pending:'0.2.2'}])
+  assert.equal(eligibleUpgrade({...state,...change},'0.2.1',cfg),false);
+ assert.equal(eligibleUpgrade(state,'0.2.1',{cloudEnabled:false}),false);
+ assert.equal(eligibleUpgrade(state,'0.2.1',{...cfg,target:'localhost:6767'}),false);
+});
+test('an elevated or unverified Windows process never starts Paseo',async()=>{
+ const {allowPaseoStartup}=await import('../src/windows-notifications.ts');
+ assert.equal(await allowPaseoStartup('win32',async()=>true),false);
+ assert.equal(await allowPaseoStartup('win32',async()=>{throw Error()}),false);
+ assert.equal(await allowPaseoStartup('win32',async()=>false),true);
+ assert.equal(await allowPaseoStartup('darwin',async()=>{throw Error()}),true);
+});

@@ -16,7 +16,7 @@ type State=Decision|'ordinary'|'unknown'|'ready'|'required';
 export interface PermissionDeps {
   inspect:()=>Promise<Probe>;
   prepare:()=>Promise<void>;
-  request:(mode:Mode,attempt:string)=>Promise<'approved'|'declined'|'failed'>;
+  request:(mode:Mode,attempt:string)=>Promise<'approved'|'declined'|'failed'|'started'>;
 }
 
 const file='windows-notification-permission.json';
@@ -89,7 +89,14 @@ export async function permissionFlow(dir:string,mode:Mode,deps:PermissionDeps) {
   try{
     if(mode==='setup')await deps.prepare();
     const result=await deps.request(mode,attempt);
-    outcome=result==='approved'?'granted':result;
+    if(result==='started'&&mode==='upgrade')return notificationStatus(readPermission(dir));
+    outcome=result==='approved'?'granted':result==='declined'?'declined':'failed';
   }catch{ /* Keep diagnostics bounded even for native or SDK failures. */ }
   return notificationStatus(await finishPermission(dir,attempt,outcome));
+}
+
+type Selection={enabled:boolean;active:string;activating?:string;previous?:string;failed?:string;pending?:string};
+export function eligibleUpgrade(state:Selection|undefined,version:string,config:{cloudEnabled:boolean;target?:string}) {
+ return !!state&&state.enabled&&state.active===version&&!!state.previous&&state.previous!==version&&
+  !state.activating&&!state.pending&&state.failed!==version&&config.cloudEnabled&&!config.target;
 }

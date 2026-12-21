@@ -12,8 +12,8 @@ import {assertServiceRewritable,command,currentDefinition,managedEntry,promoteWi
 import {stopManagedRuntime} from './supervisor.js';
 import {readUpdateState} from './update-state.js';
 import {packageManaged,packageVersion} from './updater.js';
-import {currentAttempt,finishPermission,notificationStatus,permissionFlow,readPermission,type Mode} from './windows-permission.js';
-import {inspectProcess,requestUac,type Approval} from './windows-uac.js';
+import {eligibleUpgrade,currentAttempt,finishPermission,notificationStatus,permissionFlow,readPermission,type Mode} from './windows-permission.js';
+import {isWindowsAdministrator,inspectProcess,requestUac,type Approval} from './windows-uac.js';
 
 async function taskDefinition(dir:string) {
  const state=readUpdateState(dir);
@@ -36,25 +36,37 @@ async function probe(config:Config) {
  return {...levels,...owner};
 }
 
+export async function allowPaseoStartup(platform:string=process.platform,check=isWindowsAdministrator) {
+ if(platform!=='win32')return true;
+ try{return !await check()}catch{return false}
+}
+
+async function preflight(config:Config) {
+ const client=new OfficialClient({...config,clientId:'moremote-cli-'+randomUUID()});
+ try{await client.connect()}finally{await client.close()}
+}
+
 export async function requestWindowsPermission(dir:string,mode:Mode) {
  if(process.platform!=='win32')return notificationStatus('ordinary');
  const config=await loadConfig(dir);
- if(config.target)return notificationStatus('ordinary');
  const info=await probe(config).catch(()=>undefined);
- if(!info)return notificationStatus('unknown');
- if(info.worker!=='elevated')return notificationStatus('ordinary');
+ if(info?.worker!=='elevated'){
+  // No unverified fallback may tear down a working installation.
+  if(mode==='setup')await preflight(config);
+  return notificationStatus(info?'ordinary':'unknown');
+ }
  const def=await taskDefinition(dir);
  const task=await windowsTaskLevel(def);
  if(task==='highest'){
   const runtime=await requestControl(dir,'status').catch(()=>null);
   if(runtime?.eventSubscriptionReady===true&&config.cloudEnabled&&config.localEnrollment)
    return notificationStatus('granted',runtime);
-  return notificationStatus('failed');
+  if(mode==='upgrade')return notificationStatus('granted');
  }
  return permissionFlow(dir,mode,{
   inspect:async()=>({...info,task}),
   prepare:async()=>{
-   await assertServiceRewritable(def);
+   await assertServiceRewritable(def,true);
    // Do not install packages from the elevated helper.
    if(await packageManaged()||readUpdateState(dir))await updatePackage(dir,await packageVersion());
   },
@@ -78,7 +90,7 @@ export async function afterWindowsUpgrade(dir:string,version:string,signal:Abort
   if(state?.activating===version)continue;
   if(!state?.enabled||state.active!==version||state.failed===version||signal.aborted)return;
   const config=await loadConfig(dir);
-  if(config.cloudEnabled&&!config.target)await requestWindowsPermission(dir,'upgrade');
+  if(eligibleUpgrade(state,version,config))await requestWindowsPermission(dir,'upgrade');
   return;
  }
 }
@@ -100,18 +112,29 @@ export async function completeApproval(input:Approval) {
  if(process.platform!=='win32'||typeof dir!=='string'||resolve(dir)!==dir||
     !['setup','upgrade'].includes(mode))throw Error('INVALID_PERMISSION_REQUEST');
  const {config,info}=await revalidate(input);
- const official=new OfficialClient({...config,daemonServerId:info.serverId,clientId:'moremote-cli-'+randomUUID()});
+ try{
+  await applyApproval(input,config,info.serverId);
+  await finishPermission(dir,attempt,'granted');
+ }catch(error){
+  await finishPermission(dir,attempt,'failed');
+  throw error;
+ }
+}
+
+async function applyApproval(input:Approval,config:Config,serverId:string) {
+ const {dir,mode}=input;
+ const official=new OfficialClient({...config,daemonServerId:serverId,clientId:'moremote-cli-'+randomUUID()});
  try{await official.connect()}finally{await official.close()}
  const def=await taskDefinition(dir);
  const level=await windowsTaskLevel(def);
  if(mode==='setup'){
-  if(level!=='absent'&&level!=='limited')throw Error('SERVICE_DEFINITION_MODIFIED');
+  if(level==='modified')throw Error('SERVICE_DEFINITION_MODIFIED');
   await revalidate(input);
   await installEnrollment(dir,async()=>{await revalidate(input)});
  }else{
-  if(level!=='limited'||!config.cloudEnabled||readUpdateState(dir)?.active!==await packageVersion())
-   throw Error('UPGRADE_CHANGED');
-  await revalidate(input);
+  const latest=await revalidate(input);
+  const version=await packageVersion();
+  if(level!=='limited'||!eligibleUpgrade(readUpdateState(dir),version,latest.config))throw Error('UPGRADE_CHANGED');
   await promoteWindowsTask(def);
   await stopService(def);
   await stopManagedRuntime(dir);
@@ -119,5 +142,4 @@ export async function completeApproval(input:Approval) {
   await command('schtasks',['/Run','/TN','\\MoRemoteCLI']);
  }
  if(await windowsTaskLevel(await taskDefinition(dir))!=='highest')throw Error('TASK_ELEVATION_FAILED');
- await finishPermission(dir,attempt,'granted');
 }

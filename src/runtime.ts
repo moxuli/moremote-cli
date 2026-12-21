@@ -1,4 +1,4 @@
-import {afterWindowsUpgrade,windowsStatus} from './windows-notifications.js';
+import {allowPaseoStartup,afterWindowsUpgrade,windowsStatus} from './windows-notifications.js';
 import {accessHint,ownerAccessCode,paseoAuthError} from './paseo-connection.js';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
@@ -90,7 +90,7 @@ export async function runRuntime(dir:string,version?:string){
  // This lane only starts the local daemon. Relay control and mutation admission
  // stay in the existing ordered cycle, even if the relay is offline or paused.
  const runtimeSignal=AbortSignal.any([controller.signal,drainWake.signal]);
- startupTask=startup.run(()=>loadConfig(dir),runtimeSignal,()=>{recoveryRevision++;localRetryWake?.abort()});
+ startupTask=allowPaseoStartup().then(allowed=>allowed?startup.run(()=>loadConfig(dir),runtimeSignal,()=>{recoveryRevision++;localRetryWake?.abort()}):undefined);
  if(process.platform==='win32'){
   const definition=currentDefinition(fileURLToPath(new URL('../bin/moremote-cli.js',import.meta.url)),dir);
   void migrateWindowsLoginRecovery(definition).catch(()=>{});

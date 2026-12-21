@@ -67,6 +67,7 @@ export async function requestUac(input:Approval) {
 $ErrorActionPreference='Stop'
 try {
   $approval=Start-Process -FilePath ${quote(process.execPath)} -ArgumentList ${quote(args)} -Verb RunAs -PassThru
+  ${input.mode==='upgrade'?"[Console]::WriteLine('started'); return":''}
   $approval.WaitForExit()
   if ($approval.ExitCode -eq 0) { [Console]::WriteLine('approved') } else { [Console]::WriteLine('failed') }
 } catch {
@@ -80,5 +81,14 @@ try {
 }
 `;
  const result=(await shell(script,300000)).trim();
- return result==='approved'||result==='declined'?result:'failed';
+ return result==='approved'||result==='declined'||result==='started'?result:'failed';
+}
+
+// Elevation is for the companion only. A failed check cannot authorize launch.
+export async function isWindowsAdministrator(){
+ const answer=(await shell(`
+$principal=New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+[Console]::WriteLine($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
+`)).trim();
+ return answer!=='False';
 }

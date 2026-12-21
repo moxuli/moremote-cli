@@ -8,7 +8,7 @@ import {stopManagedRuntime} from './supervisor.js';
 export async function installEnrollment(dir:string, beforeHighest?:()=>Promise<void>) {
  const entry=fileURLToPath(new URL('../bin/moremote-cli.js',import.meta.url));
  const definition=currentDefinition(entry,dir);
- await assertServiceRewritable(definition);
+ await assertServiceRewritable(definition,!!beforeHighest);
  let preparedEntry:string|undefined;
  let lingerEnabled:boolean|null=null;
  await setupEnrollment(dir,{

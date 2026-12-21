@@ -92,7 +92,8 @@ During `moremote-cli setup --yes` or a managed login-task upgrade the CLI
 checks the local Paseo worker. When it runs as administrator, Windows may
 ask for permission to run the companion at the same level on every login.
 Approve only if you trust this installation, including future managed updates.
-The companion keeps its existing per-user account. No change is made to Paseo.
+The companion keeps its existing per-user account. An elevated companion
+will not start Paseo. Keep Paseo's own startup configured separately.
 
 Cancel to leave the existing task unchanged. A fresh setup stays incomplete.
 Automatic retries and later upgrades will not repeat a refused request.
