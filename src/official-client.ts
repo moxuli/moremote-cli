@@ -1,7 +1,7 @@
 // MoRemote adaptation: bounded read-only local credential selection and independent identity.
 // Upstream portions: Copyright (c) 2025-present Mohamed Boudra, Apache-2.0.
 // Changed for this companion; retained release license/provenance: licenses/Paseo-0.22.2.txt and NOTICE.
-import {openPaseo,paseoConnection} from './paseo-connection.js';
+import {openPaseo,paseoConnection,PASEO_CLIENT_CAPABILITIES} from './paseo-connection.js';
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
@@ -18,6 +18,13 @@ import {LiveDirectory} from './live-directory.js';
 import {evidenceForCommand,contentDigest,type Evidence} from './evidence.js';
 import {BOT_GRACE_MS,classify,quietCandidate,turnStarterFrom,type AgentReads,type AttentionKind,type TurnStarter,type Verdict} from './attention-quieting.js';
 import {errorDeferral,requestDeferral,type DeferredSubject} from './attention-deferral.js';
+
+/** A linked host's agent read through this daemon's route: same capabilities as the primary
+ * connection, so a projectless agent on a 0.22 host is not mistaken for a missing one. */
+export function routedClientConfig(scopeId:string,transportFactory:ConstructorParameters<typeof DaemonClient>[0]['transportFactory']){
+ return {url:'ws://routed-host/ws',clientId:scopeId,transportFactory,capabilities:PASEO_CLIENT_CAPABILITIES,
+  reconnect:{enabled:false},connectTimeoutMs:5000,logger:{debug(){},info(){},warn(){},error(){}}};
+}
 /** `deferUntil`: a live Bot's grace period (decision 0004); `deferralKey` names what it waits on. */
 export interface Attention{preview?:NotificationPreview;agentId:string;requestId?:string;requestBinding?:string;occurrence?:Occurrence;kind:'finished'|'question'|'permission'|'error';timestamp:number;deferUntil?:number;deferralKey?:string}
 type TerminalAttention={agentId:string;kind:'finished'|'error';timestamp:number;observedOrder:number};
@@ -116,8 +123,7 @@ export class OfficialClient implements OfficialOperations{
    this.sdk.openHostRoute(serverId,scopeId),
    new Promise<never>((_,reject)=>{timer=setTimeout(()=>{this.sdk.cancelHostRoute(scopeId);reject(Error('LINKED_HOST_TIMEOUT'))},5000)}),
   ]).finally(()=>clearTimeout(timer));
-  const routed=new DaemonClient({url:'ws://routed-host/ws',clientId:scopeId,transportFactory:createHostChannelTransport(this.sdk,serverId,scopeId,routeId),
-   reconnect:{enabled:false},connectTimeoutMs:5000,logger:{debug(){},info(){},warn(){},error(){}}});
+  const routed=new DaemonClient(routedClientConfig(scopeId,createHostChannelTransport(this.sdk,serverId,scopeId,routeId)));
   try{
    await routed.connect();
    const found=(await routed.fetchAgent({agentId,timeout:5000}))?.agent;

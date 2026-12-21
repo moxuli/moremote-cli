@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {WebSocketServer} from 'ws';
-import {OfficialClient} from '../src/official-client.ts';
+import {OfficialClient,routedClientConfig} from '../src/official-client.ts';
 
 // Paseo 0.22 hides projectless workspaces, their agents and their attention
 // events from clients that do not advertise projectless_workspaces. A managed
@@ -66,4 +66,9 @@ test('a projectless workspace and its agent stay visible to the companion',{time
  const live=official.liveActivitySnapshot();
  assert.deepEqual(live?.agents.map(value=>value.id),[agent.id]);
  assert.deepEqual(live?.workspaces,[{id:workspace.id,title:'Scratch'}]);
+});
+
+test('reads routed to a linked host opt in to projectless workspaces too',()=>{
+ const config=routedClientConfig('scope',undefined);
+ assert.equal((config.capabilities as Record<string,unknown>).projectless_workspaces,true);
 });

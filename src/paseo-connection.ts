@@ -114,6 +114,11 @@ export function paseoConnection(config:Config, localOnly=false) {
   return {target,auth,transport:config.target?'explicit':'listener'} as const;
 }
 
+/** Paseo 0.22 hides projectless workspaces, their agents and their attention from
+ * clients that do not opt in; every connection, routed ones included, sends this.
+ * Older daemons ignore it. */
+export const PASEO_CLIENT_CAPABILITIES=Object.freeze({[CLIENT_CAPS.projectlessWorkspaces]:true});
+
 export function openPaseo(connection:ReturnType<typeof paseoConnection>, clientId:string, timeout:number) {
   // The SDK takes the pre-0.22 local credential as a string. Read it when each
   // connection opens: a restarted daemon rotates the file, and reconnect is off.
@@ -122,9 +127,7 @@ export function openPaseo(connection:ReturnType<typeof paseoConnection>, clientI
   return createHostClient(connection.target,{
     clientId,clientType:'cli',appVersion:'moremote-cli/0.1.0',...auth,
     ...(legacyLocalCredential ? {legacyLocalCredential} : {}),
-    // Paseo 0.22 hides projectless workspaces, their agents and their attention
-    // from clients that do not opt in. Older daemons ignore the capability.
-    capabilities:{[CLIENT_CAPS.projectlessWorkspaces]:true},
+    capabilities:PASEO_CLIENT_CAPABILITIES,
     reconnect:{enabled:false},connectTimeoutMs:timeout,logger:{debug(){},info(){},warn(){},error(){}},
   });
 }
