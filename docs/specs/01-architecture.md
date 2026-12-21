@@ -76,6 +76,12 @@ and `eventSubscriptionReady`. A rejected password handshake enters
 `authentication-failed` with `PASEO_PASSWORD_REQUIRED` or
 `PASEO_INCORRECT_PASSWORD`. Bounded reconnects re-read the endpoint.
 
+An operating system denial (`EPERM` or `EACCES`) while opening owner IPC
+sets stage `access-denied`, code `PASEO_OWNER_IPC_ACCESS_DENIED` and a
+fixed permission hint. The hint clears on recovery. It never includes the
+socket path or system error text. Other failures keep their existing handling.
+No privilege change or transport fallback occurs during diagnosis.
+
 ## Pairing and privacy
 
 Pair the phone through an expiring one-use offer that pins a separate per-phone

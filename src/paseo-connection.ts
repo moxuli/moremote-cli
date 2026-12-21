@@ -21,7 +21,7 @@ function readRecord(home:string, file:string):RecordFields {
 
 // An older supervisor can discard the upgraded worker's ownerEndpoint.
 // Only use the matching live worker's private compatibility record.
-function workerEndpoint(home:string, lock:RecordFields) {
+function workerRecord(home:string, lock:RecordFields) {
   if (!lock.listen || !lock.serverId || !Number.isSafeInteger(lock.pid)) return;
   let worker:RecordFields;
   try { worker = readRecord(home,'worker-owner-endpoint.json'); }
@@ -35,11 +35,29 @@ function workerEndpoint(home:string, lock:RecordFields) {
   if (boot && worker.bootId) {
     if (boot !== worker.bootId || (lock.bootId && lock.bootId !== boot)) return;
   } else if (start < Date.now()-uptime()*1000-5000) return;
-  try { process.kill(worker.pid,0); } catch { return; }
-  return worker.ownerEndpoint;
+  try { process.kill(worker.pid,0); } catch (error) {
+    if(process.platform!=='win32'||!hasCode(error,'EPERM'))return;
+  }
+  return worker;
 }
 
 const ownerPipe = /^\\\\\.\\pipe\\paseo-owner-[0-9a-f]{32}$/;
+
+// Use the supervised worker, including in-place upgrades where the
+// supervisor has a different start time. No remote or explicit targets.
+export function windowsOwner(config:Config) {
+  if (config.target) return;
+  const lock=readRecord(config.paseoHome,'paseo.pid');
+  const worker=workerRecord(config.paseoHome,lock);
+  const endpoint=lock.ownerEndpoint??worker?.ownerEndpoint;
+  if (typeof endpoint!=='string'||!ownerPipe.test(endpoint)||
+      (worker&&worker.ownerEndpoint!==endpoint)||typeof lock.serverId!=='string'||!lock.serverId||
+      (config.daemonServerId&&config.daemonServerId!==lock.serverId)) return;
+  const pid=worker?.pid??lock.pid;
+  if(typeof pid!=='number'||!Number.isSafeInteger(pid)||pid<=1||pid>0x7fffffff)return;
+  const fingerprint=createHash('sha256').update(JSON.stringify([pid,endpoint,lock.serverId])).digest('hex');
+  return {pid,fingerprint,serverId:lock.serverId};
+}
 
 function checkOwnerEndpoint(home:string, endpoint:unknown):string {
   if (typeof endpoint === 'string') {
@@ -62,13 +80,26 @@ function checkOwnerEndpoint(home:string, endpoint:unknown):string {
 // Windows pipe transport. Supply an IPC-only dialer on both platforms.
 class OwnerAgent extends Agent {
   constructor(private readonly endpoint:string) { super(); }
-  override createConnection() { return createConnection({path:this.endpoint}); }
+  denied = false;
+  get isOwnerPipe() { return ownerPipe.test(this.endpoint); }
+  override createConnection() {
+    this.denied = false;
+    const socket = createConnection({path:this.endpoint});
+    // Capture the kernel result before the SDK converts it into a disconnect.
+    // A later error on a successfully opened pipe is not a dial failure.
+    const onError = (error:Error) => {
+      this.denied = hasCode(error,'EPERM') || hasCode(error,'EACCES');
+    };
+    socket.once('error',onError);
+    socket.once('connect',()=>socket.off('error',onError));
+    return socket;
+  }
 }
 
 function ipcConnection(endpoint:string) {
   const agent = new OwnerAgent(endpoint);
   // Only the WebSocket path and Host header come from this URL.
-  return {target:'ws://localhost/ws',auth:{webSocketAgent:()=>agent}};
+  return {target:'ws://localhost/ws',auth:{webSocketAgent:()=>agent},agent};
 }
 
 function listener(lock:RecordFields) {
@@ -90,7 +121,7 @@ export function paseoConnection(config:Config, localOnly=false) {
   const home = config.paseoHome;
   const lock = !config.target || localOnly ? readRecord(home,'paseo.pid') : undefined;
   if (!config.target && lock) {
-    const endpoint = lock.ownerEndpoint ?? workerEndpoint(home,lock);
+    const endpoint = lock.ownerEndpoint ?? workerRecord(home,lock)?.ownerEndpoint;
     if (endpoint !== undefined) {
       return {...ipcConnection(checkOwnerEndpoint(home,endpoint)),transport:'owner-ipc'} as const;
     }
@@ -124,15 +155,37 @@ export function openPaseo(connection:ReturnType<typeof paseoConnection>, clientI
   // connection opens: a restarted daemon rotates the file, and reconnect is off.
   const {localCredential, ...auth} = connection.auth as typeof connection.auth & {localCredential?:()=>string|undefined};
   const legacyLocalCredential = localCredential?.();
-  return createHostClient(connection.target,{
+  const sdk = createHostClient(connection.target,{
     clientId,clientType:'cli',appVersion:'moremote-cli/0.1.0',...auth,
     ...(legacyLocalCredential ? {legacyLocalCredential} : {}),
     capabilities:PASEO_CLIENT_CAPABILITIES,
     reconnect:{enabled:false},connectTimeoutMs:timeout,logger:{debug(){},info(){},warn(){},error(){}},
   });
+  return {sdk, async connect() {
+    try { await sdk.connect(); }
+    catch (error) {
+      if ('agent' in connection && connection.agent.denied &&
+          (connection.transport === 'owner-ipc' || connection.agent.isOwnerPipe)) {
+        throw new OwnerAccessDenied();
+      }
+      throw error;
+    }
+  }};
+}
+
+export const ownerAccessCode = 'PASEO_OWNER_IPC_ACCESS_DENIED';
+class OwnerAccessDenied extends Error {
+  constructor() { super(ownerAccessCode); }
+}
+
+export function accessHint(code:unknown) {
+  return code === ownerAccessCode ? {
+    hint: 'Access to the local Paseo socket was denied. If Paseo runs as administrator on Windows, the companion needs the same privileges. Otherwise check socket permissions.',
+  } : {};
 }
 
 export function paseoAuthError(error:unknown) {
+  if (error instanceof OwnerAccessDenied) return ownerAccessCode;
   switch (getDaemonAuthFailureReason(error)) {
     case 'password_required': return 'PASEO_PASSWORD_REQUIRED';
     case 'incorrect_password': return 'PASEO_INCORRECT_PASSWORD';

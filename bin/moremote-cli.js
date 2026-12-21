@@ -19,13 +19,15 @@ async function main(){
  const currentPackage=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
  // A retained selected runtime can predate setup. The current capability-owning
  // package must handle that explicit migration instead of forwarding to old code.
- const currentSetup=action==='setup'&&currentPackage.moremote?.localEnrollment===1;
+ const permissionStatus=process.platform==='win32'&&action==='status'&&currentPackage.moremote?.windowsNotificationPermission===1;
+ const currentSetup=(action==='setup'||permissionStatus)&&currentPackage.moremote?.localEnrollment===1;
  // A fresh package can show a host code even if the background runtime predates it.
  // This read-only command never takes ownership of the running service.
  if(state&&action!=='host-code'&&action!=='doctor'&&!args.includes('--help')&&!process.env.MOREMOTE_MANAGED_CHILD){
   const entry=await managedEntry(resolve(dir),state.active);
   const selectedPackage=currentSetup?JSON.parse(await readFile(join(dirname(dirname(entry)),'package.json'),'utf8')):undefined;
-  const selectedSetup=selectedPackage?.moremote?.localEnrollment===1&&selectedPackage.moremote.configBytes>=currentPackage.moremote.configBytes;
+  const selectedSetup=selectedPackage?.moremote?.localEnrollment===1&&selectedPackage.moremote.configBytes>=currentPackage.moremote.configBytes
+    && (process.platform!=='win32'||selectedPackage.moremote.windowsNotificationPermission===1);
   if((!currentSetup||selectedSetup)&&await realpath(entry)!==await realpath(fileURLToPath(import.meta.url))){
    const background=process.platform==='win32'&&process.env.MOREMOTE_BACKGROUND_SERVICE==='1';
    const child=spawn(process.execPath,[entry,...args],{stdio:background ? ['ignore','pipe','pipe','ipc'] : ['inherit','inherit','inherit','ipc'],shell:false,windowsHide:true});

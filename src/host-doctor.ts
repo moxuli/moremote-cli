@@ -1,3 +1,4 @@
+import { accessHint, ownerAccessCode, paseoAuthError } from './paseo-connection.js';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Config } from './config.js';
@@ -21,11 +22,11 @@ export async function diagnoseHost(config: Config, version: string, lan: boolean
   try {
     client = openLocalClient(config);
     await client.connect();
-    const id = client.getLastServerInfoMessage()?.serverId;
+    const id = client.sdk.getLastServerInfoMessage()?.serverId;
     if (!id || (config.daemonServerId && config.daemonServerId !== id)) {
       return { ...unknown, issue: 'DAEMON_IDENTITY_CHANGED' };
     }
-    const status = await client.getDaemonStatus({ timeout: 10000 });
+    const status = await client.sdk.getDaemonStatus({ timeout: 10000 });
     if (status.serverId !== id) return { ...unknown, issue: 'DAEMON_IDENTITY_CHANGED' };
     const report = {
       ...unknown, daemonRunning: true,
@@ -46,9 +47,10 @@ export async function diagnoseHost(config: Config, version: string, lan: boolean
         ? code : 'LAN_CHECK_FAILED';
       return { ...report, lanReady: false, issue };
     }
-  } catch {
-    return { ...unknown, issue: 'LOCAL_STATUS_UNAVAILABLE' };
+  } catch (error) {
+    const issue = paseoAuthError(error) === ownerAccessCode ? ownerAccessCode : 'LOCAL_STATUS_UNAVAILABLE';
+    return { ...unknown, issue, ...accessHint(issue) };
   } finally {
-    await client?.close().catch(() => {});
+    await client?.sdk.close().catch(() => {});
   }
 }

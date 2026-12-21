@@ -11,11 +11,11 @@ import {object} from './limits.js';
 export async function supportsLocalEnrollment(entry:string){
  const manifest=object(JSON.parse(await readFile(join(dirname(dirname(entry)),'package.json'),'utf8')));
  const capability=manifest.moremote?object(manifest.moremote):{};
- return capability.localEnrollment===1&&typeof capability.configBytes==='number'&&capability.configBytes>=CONFIG_BYTES&&await compatibleEntry(entry);
+ return (process.platform!=='win32'||capability.windowsNotificationPermission===1)&&capability.localEnrollment===1&&typeof capability.configBytes==='number'&&capability.configBytes>=CONFIG_BYTES&&await compatibleEntry(entry);
 }
 // Explicit setup may upgrade only this owned CLI, even when automatic updates
 // are opted out. Never select an older public package as a feature fallback.
-export async function setupServiceEntry(directory:string,currentEntry:string){
+export async function setupServiceEntry(directory:string,currentEntry:string,stagedOnly=false){
  const selected=readUpdateState(directory);
  if(!selected&&!await packageManaged())return currentEntry;
  await privateDirectory(directory);await privateManagedDirectory(join(directory,'managed'));await privateManagedDirectory(join(directory,'managed','versions'));
@@ -27,7 +27,7 @@ export async function setupServiceEntry(directory:string,currentEntry:string){
   if(state&&capable&&state.bootstrap===state.active)return;
   if(!entry||!capable){
    const version=await packageVersion();
-   try{entry=await stagePackage(directory,version)}catch(error){
+   try{entry=stagedOnly?await managedEntry(directory,version):await stagePackage(directory,version)}catch(error){
     if(error instanceof Error&&error.message.startsWith('FOREIGN_'))throw error;
     throw Error('SETUP_CURRENT_PACKAGE_UNAVAILABLE');
    }

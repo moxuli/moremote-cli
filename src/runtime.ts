@@ -1,4 +1,5 @@
-import {paseoAuthError} from './paseo-connection.js';
+import {allowPaseoStartup,afterWindowsUpgrade,windowsStatus} from './windows-notifications.js';
+import {accessHint,ownerAccessCode,paseoAuthError} from './paseo-connection.js';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -67,7 +68,8 @@ export async function runRuntime(dir:string,version?:string){
  let detach:(()=>void)|undefined,closeJournal:(()=>void)|undefined,startupTask:Promise<void>|undefined;
  const startup=new PaseoStartup();
  let displayRevision=0,recoveryRevision=0,localRetryWake:AbortController|undefined,eventWake:AbortController|undefined;
- const release=await ownRuntime(dir,()=>({stage,lastError,activePairs,
+ const release=await ownRuntime(dir,()=>({stage,lastError,activePairs,...accessHint(lastError),
+  ...windowsStatus(dir,{stage,paseoTransport:official?.transport,eventSubscriptionReady:official?.sdk.isConnected===true}),
   paseoTransport:official?.sdk.isConnected?official.transport:null,
   eventSubscriptionReady:official?.sdk.isConnected===true,version:version??null,paseoStartup:startup.status()}),stop);
  const enrollment=new LocalEnrollment(dir);
@@ -88,10 +90,11 @@ export async function runRuntime(dir:string,version?:string){
  // This lane only starts the local daemon. Relay control and mutation admission
  // stay in the existing ordered cycle, even if the relay is offline or paused.
  const runtimeSignal=AbortSignal.any([controller.signal,drainWake.signal]);
- startupTask=startup.run(()=>loadConfig(dir),runtimeSignal,()=>{recoveryRevision++;localRetryWake?.abort()});
+ startupTask=allowPaseoStartup().then(allowed=>allowed?startup.run(()=>loadConfig(dir),runtimeSignal,()=>{recoveryRevision++;localRetryWake?.abort()}):undefined);
  if(process.platform==='win32'){
   const definition=currentDefinition(fileURLToPath(new URL('../bin/moremote-cli.js',import.meta.url)),dir);
   void migrateWindowsLoginRecovery(definition).catch(()=>{});
+  if(version)void afterWindowsUpgrade(dir,version,runtimeSignal).catch(()=>{});
  }
 
  while(!stopped&&!draining){
@@ -286,7 +289,7 @@ export async function runRuntime(dir:string,version?:string){
  }catch(error){
  const authError=openingOfficial?paseoAuthError(error):null;
  lastError=authError??(error instanceof CloudError?error.code:'CLI_CYCLE_FAILED');
- stage=authError?'authentication-failed':'degraded';
+ stage=authError===ownerAccessCode?'access-denied':authError?'authentication-failed':'degraded';
  backoff=retryPaused(error)?LIMITS.pollMs:Math.min(backoff*2,LIMITS.maxBackoffMs)}
  // Pauses are shared only by relay origin, never reset by a cached rejection.
  // Other relays retain their normal local processing. If all are paused,
