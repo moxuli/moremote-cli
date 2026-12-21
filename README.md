@@ -1,6 +1,6 @@
 # MoRemote CLI
 
-Optional, independent Apache-2.0 computer companion for MoRemote and an **unmodified Paseo 0.15.3** daemon. Existing official-only clients keep working without this project or its cloud.
+Optional, independent Apache-2.0 computer companion for MoRemote and an **unmodified Paseo** daemon (official client/protocol 0.22.2 pinned). Existing official-only clients keep working without this project or its cloud.
 
 Canonical repository/command: `moremote-cli`; public npm package:
 **`@moxuli/moremote`** (release **0.1.16**); source entry: `bin/moremote-cli.js`.

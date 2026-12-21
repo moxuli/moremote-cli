@@ -1,6 +1,6 @@
 // MoRemote adaptation: bounded read-only local credential selection and independent identity.
 // Upstream portions: Copyright (c) 2025-present Mohamed Boudra, Apache-2.0.
-// Changed for this companion; retained release license/provenance: licenses/Paseo-0.15.3.txt and NOTICE.
+// Changed for this companion; retained release license/provenance: licenses/Paseo-0.22.2.txt and NOTICE.
 import {openPaseo,paseoConnection} from './paseo-connection.js';
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';

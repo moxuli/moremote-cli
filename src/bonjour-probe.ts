@@ -60,7 +60,7 @@ export function probeBonjourListener(ip: string, host: string, port: number): Pr
       if (!binary) {
         try {
           const response = WSHelloRejectedMessageSchema.parse(JSON.parse(data.toString()));
-          if (response.reason === 'password_required' && response.accepts.includes('password')) return finish();
+          if (response.reason === 'password_required' && response.accepts?.includes('password')) return finish();
         } catch { /* All unexpected or malformed replies fail closed. */ }
       }
       finish('PRIVATE_LAN_PROBE_FAILED');
