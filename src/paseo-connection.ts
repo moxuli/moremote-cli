@@ -20,7 +20,7 @@ function readRecord(home:string, file:string):RecordFields {
 
 // An older supervisor can discard the upgraded worker's ownerEndpoint.
 // Only use the matching live worker's private compatibility record.
-function workerEndpoint(home:string, lock:RecordFields) {
+function workerRecord(home:string, lock:RecordFields) {
   if (!lock.listen || !lock.serverId || !Number.isSafeInteger(lock.pid)) return;
   let worker:RecordFields;
   try { worker = readRecord(home,'worker-owner-endpoint.json'); }
@@ -34,11 +34,29 @@ function workerEndpoint(home:string, lock:RecordFields) {
   if (boot && worker.bootId) {
     if (boot !== worker.bootId || (lock.bootId && lock.bootId !== boot)) return;
   } else if (start < Date.now()-uptime()*1000-5000) return;
-  try { process.kill(worker.pid,0); } catch { return; }
-  return worker.ownerEndpoint;
+  try { process.kill(worker.pid,0); } catch (error) {
+    if(process.platform!=='win32'||!hasCode(error,'EPERM'))return;
+  }
+  return worker;
 }
 
 const ownerPipe = /^\\\\\.\\pipe\\paseo-owner-[0-9a-f]{32}$/;
+
+// Use the supervised worker, including in-place upgrades where the
+// supervisor has a different start time. No remote or explicit targets.
+export function windowsOwner(config:Config) {
+  if (config.target) return;
+  const lock=readRecord(config.paseoHome,'paseo.pid');
+  const worker=workerRecord(config.paseoHome,lock);
+  const endpoint=lock.ownerEndpoint??worker?.ownerEndpoint;
+  if (typeof endpoint!=='string'||!ownerPipe.test(endpoint)||
+      (worker&&worker.ownerEndpoint!==endpoint)||typeof lock.serverId!=='string'||!lock.serverId||
+      (config.daemonServerId&&config.daemonServerId!==lock.serverId)) return;
+  const pid=worker?.pid??lock.pid;
+  if(typeof pid!=='number'||!Number.isSafeInteger(pid)||pid<=1||pid>0x7fffffff)return;
+  const fingerprint=createHash('sha256').update(JSON.stringify([pid,endpoint,lock.serverId])).digest('hex');
+  return {pid,fingerprint,serverId:lock.serverId};
+}
 
 function checkOwnerEndpoint(home:string, endpoint:unknown):string {
   if (typeof endpoint === 'string') {
@@ -102,7 +120,7 @@ export function paseoConnection(config:Config, localOnly=false) {
   const home = config.paseoHome;
   const lock = !config.target || localOnly ? readRecord(home,'paseo.pid') : undefined;
   if (!config.target && lock) {
-    const endpoint = lock.ownerEndpoint ?? workerEndpoint(home,lock);
+    const endpoint = lock.ownerEndpoint ?? workerRecord(home,lock)?.ownerEndpoint;
     if (endpoint !== undefined) {
       return {...ipcConnection(checkOwnerEndpoint(home,endpoint)),transport:'owner-ipc'} as const;
     }

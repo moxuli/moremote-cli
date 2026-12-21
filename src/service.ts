@@ -7,7 +7,7 @@ import { homedir,userInfo,tmpdir } from 'node:os';
 import { constants,readFileSync } from 'node:fs';
 import { mkdir,readFile,copyFile,unlink,access,lstat,open,rename,link,mkdtemp,rm,realpath } from 'node:fs/promises';
 import {privateDirectory,privateManagedDirectory} from './config.js';
-import {windowsLoginRecoverySettings,windowsLoginRecoveryMigration,windowsTaskComparison} from './windows-login-recovery.js';
+import {windowsLoginRecoverySettings,windowsLoginRecoveryMigration,windowsNotificationTask,windowsTaskComparison} from './windows-login-recovery.js';
 import {posixDefinition,stockPosixDefinition,xml} from './service-definition.js';
 import {hasCode} from './resources.js';
 import {PACKAGE,exactVersion,updateLock} from './update-state.js';
@@ -252,13 +252,33 @@ async function writeDefinition(def:ServiceDefinition,expectedContent:string|null
   }
  }finally{await rm(temp,{force:true})}
 }
-async function registerWindowsService(def:ServiceDefinition){
+export async function windowsTaskLevel(def:ServiceDefinition) {
+ if(process.platform!=='win32'||def.platform!=='win32')throw Error('WINDOWS_REQUIRED');
+ const status=await serviceStatus(def);
+ if(status.registration==='absent')return 'absent' as const;
+ const file=await ownedFile(def);
+ if(status.registration!=='registered'||!file||file.content!==def.content)return 'modified' as const;
+ const level=(await runWindowsScript(windowsNotificationTask(def.content))).trim();
+ return level==='limited'||level==='highest'?level:'modified' as const;
+}
+
+export async function promoteWindowsTask(def:ServiceDefinition){
+ await withWindowsTaskLock(def,async()=>{
+  if(await windowsTaskLevel(def)!=='limited')throw Error('SERVICE_DEFINITION_MODIFIED');
+  const result=await runWindowsScript(windowsNotificationTask(def.content,true));
+  if(result.trim()!=='highest'||await windowsTaskLevel(def)!=='highest')throw Error('TASK_ELEVATION_FAILED');
+ });
+}
+
+async function registerWindowsService(def:ServiceDefinition,highest:boolean){
  // Keep native import bytes outside the shared state consumed by old runtimes.
  const temporary=await mkdtemp(join(tmpdir(),'moremote-cli-task-')),path=join(temporary,'task.xml');
  try{
   const handle=await open(path,constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY|constants.O_NOFOLLOW,0o600);
-  try{await handle.writeFile('\uFEFF'+def.content,'utf16le');await handle.sync()}finally{await handle.close()}
+  const xml=highest?def.content.replace('<RunLevel>LeastPrivilege</RunLevel>','<RunLevel>HighestAvailable</RunLevel>'):def.content;
+  try{await handle.writeFile('\uFEFF'+xml,'utf16le');await handle.sync()}finally{await handle.close()}
   await command('schtasks',['/Create','/TN',taskName,'/XML',path,'/F']);
+  if(highest&&await windowsTaskLevel(def)!=='highest')throw Error('TASK_ELEVATION_FAILED');
  }finally{await rm(temporary,{recursive:true,force:true})}
  // Never leave the native-import copy present when the retained runtime starts.
  await command('schtasks',['/Run','/TN',taskName]);
@@ -288,10 +308,10 @@ function stockWindowsLauncher(def:ServiceDefinition,content:string){
   &&args===[node,entry,'run','--data-dir',dirname(def.path)].map(windowsArg).join(' ')
   &&content===withWindowsAction(def.content,command,args);
 }
-export function installService(def:ServiceDefinition):Promise<ServiceInstallResult>{
- return withWindowsTaskLock(def,()=>installRegistration(def));
+export function installService(def:ServiceDefinition,highest=false):Promise<ServiceInstallResult>{
+ return withWindowsTaskLock(def,()=>installRegistration(def,highest));
 }
-async function installRegistration(def:ServiceDefinition):Promise<ServiceInstallResult>{
+async function installRegistration(def:ServiceDefinition,highest:boolean):Promise<ServiceInstallResult>{
  const status=await serviceStatus(def);requireKnown(status);
  const expected=await assertServiceRewritable(def);
  await access(def.entry);
@@ -309,7 +329,7 @@ async function installRegistration(def:ServiceDefinition):Promise<ServiceInstall
    return {lingerEnabled:missing(error)?null:false};
   }
  }
- await registerWindowsService(def);return {lingerEnabled:null};
+ await registerWindowsService(def,highest);return {lingerEnabled:null};
 }
 export function stopService(def:ServiceDefinition):Promise<void>{
  return withWindowsTaskLock(def,()=>stopRegistration(def));

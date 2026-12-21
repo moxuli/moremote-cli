@@ -86,3 +86,20 @@ The packaged smoke explicitly invokes the old frontend through a parent-director
 - [Claude Code update behavior and package-manager boundaries](https://code.claude.com/docs/en/setup#update-claude-code): background checks, next-start activation, diagnostic visibility, opt-out; native versus Homebrew/WinGet/OS-package manager boundaries. This project borrows the owned-version/launcher boundary, not Claude's installer or global package-manager upgrade behavior. Our continuously running consumer needs an explicit cycle-safe handoff rather than a silent session restart.
 - [npm trusted publishers](https://docs.npmjs.com/trusted-publishers/): an optional future authentication migration, not a prerequisite for the owner's existing organization publishing secret.
 - [GitHub Node package publication](https://docs.github.com/en/actions/tutorials/publish-packages/publish-nodejs-packages): exact identity, scoped public access and build-before-publish/provenance. Existing `NPM_TOKEN` is available only to this selected public repository and exposed as `NODE_AUTH_TOKEN` only during its release publish step.
+
+## Windows notification permission
+
+Windows setup requires the additional `windowsNotificationPermission:1`
+capability. A current frontend handles a selected version missing the
+capability. Staging occurs before the optional elevated installation. A
+newly activated background candidate checks after the supervisor commits it.
+Rollback, discovery, foreground runs and normal login do not ask.
+
+The local worker, account and session must match. Explicit targets and
+unknown privilege levels cannot authorize elevation. The pending receipt
+precedes the standard Windows RunAs operation. The helper rechecks the account,
+worker, pinned daemon and task. Upgrades change only the existing matching
+login task's run level and restart that companion. The retained XML stays
+compatible with existing readers. A declined, failed or interrupted attempt
+is never automatically retried. Explicit setup can request a new decision.
+Approval elevates the managed companion and its future updates at login.

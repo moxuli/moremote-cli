@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ask once for Windows notification permission during setup or a managed upgrade when the local Paseo worker is elevated. Preserve limited tasks on refusal and expose permission state to clients.
+
 - Explain owner socket access failures in runtime status and connection diagnostics, including Windows privilege mismatches.
 
 ## 0.1.23 — 2026-12-21

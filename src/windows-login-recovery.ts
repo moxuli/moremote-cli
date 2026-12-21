@@ -6,7 +6,7 @@ export const windowsLoginRecoverySettings =
   `<RestartOnFailure><Interval>${restartInterval}</Interval><Count>${restartCount}</Count></RestartOnFailure>`;
 
 const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'";
-function readTask(legacyXml: string) {
+function readTask(legacyXml: string, allowHighest = false) {
   return `
 $ErrorActionPreference = 'Stop'
 function Get-Sid([string] $account) {
@@ -30,7 +30,7 @@ try { $task = $folder.GetTask('MoRemoteCLI') } catch {
 if (!$task.Enabled) { return }
 $definition = $task.Definition
 $principal = $definition.Principal
-if ($definition.Triggers.Count -ne 1 -or $principal.LogonType -ne 3 -or $principal.RunLevel -ne 0) { return }
+if ($definition.Triggers.Count -ne 1 -or $principal.LogonType -ne 3 -or ${allowHighest ? '$false' : '$principal.RunLevel -ne 0'}) { return }
 $logon = $definition.Triggers.Item(1)
 if ($logon.Type -ne 9 -or !$logon.Enabled) { return }
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -85,4 +85,22 @@ if ((Normalize-Task $registered.Definition.XmlText) -ceq (Normalize-Task $target
   [Console]::WriteLine('MOREMOTE_TASK_WINDOWLESS')
 }
 `;
+}
+
+// Compare every other setting, including account, trigger and action.
+export function windowsNotificationTask(xml:string, promote=false) {
+  return readTask(xml,true) + `
+$baseline.Principal.RunLevel = $principal.RunLevel
+if ((Normalize-Task $baseline.XmlText) -cne (Normalize-Task $original)) { return }
+if ($principal.RunLevel -eq 1) { [Console]::WriteLine('highest'); return }
+if ($principal.RunLevel -ne 0) { return }
+` + (promote ? `
+$current = $folder.GetTask('MoRemoteCLI')
+if (!$current.Enabled -or $current.Definition.XmlText -cne $original) { return }
+$definition.Principal.RunLevel = 1
+$registered = $folder.RegisterTaskDefinition('MoRemoteCLI', $definition, 52, $sid, $null, 3, $null)
+if ((Normalize-Task $registered.Definition.XmlText) -ceq (Normalize-Task $definition.XmlText)) {
+  [Console]::WriteLine('highest')
+}
+` : "[Console]::WriteLine('limited')");
 }

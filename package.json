@@ -21,6 +21,7 @@
     "journalSchema": 1,
     "wireProtocol": 1,
     "localEnrollment": 1,
+    "windowsNotificationPermission": 1,
     "configBytes": 524288
   },
   "files": [

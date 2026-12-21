@@ -17,8 +17,8 @@ import {ensureManaged,packageManaged,packageVersion,queueUpdate,setAutoUpdate,re
 import {runSupervisor,stopManagedRuntime} from './supervisor.js';
 import {OperationJournal} from './journal.js';
 const VERSION=await packageVersion();
-import {setupEnrollment} from './setup.js';
-import {setupServiceEntry} from './setup-upgrade.js';
+import {installEnrollment} from './install-enrollment.js';
+import {requestWindowsPermission,windowsStatus} from './windows-notifications.js';
 import {DEFAULT_API_ORIGIN} from './local-enrollment.js';
 const HELP=`MoRemote CLI ${VERSION} — optional Paseo 0.15.3 enhancement
 Usage: moremote-cli <command> [options]
@@ -88,21 +88,19 @@ async function main(){
    const code=paseoAuthError(error)??'OFFICIAL_CONNECTION_FAILED';
    checks.push({name:'official-read-only-connection',ok:false,code,...accessHint(code)});
   }finally{await official?.close()}}console.log(JSON.stringify({ok:checks.every(c=>c.ok),checks},null,2));if(checks.some(c=>!c.ok))process.exitCode=1;return}
- if(action==='status'){const installed=selected?false:await packageManaged();console.log(JSON.stringify({version:VERSION,configured:!!config.target,paseoStartup:paseoStartup(config),cloudEnabled:config.cloudEnabled,apiOrigin:config.apiOrigin||null,pairings:config.pairs.map(p=>({pairId:p.pairId,apiOrigin:p.apiOrigin||config.apiOrigin||null,active:p.active,revokedAt:p.revokedAt||null,expiresAt:p.expiresAt||null})),runtime:await requestControl(dir,'status'),service:await serviceStatus(definition),updates:selected??{enabled:installed,reason:installed?'MANAGED_BOOTSTRAP_REQUIRED':'SOURCE_CHECKOUT_MANUAL'}},null,2));return}
+ if(action==='status'){const runtime=await requestControl(dir,'status');const installed=selected?false:await packageManaged();console.log(JSON.stringify({version:VERSION,configured:!!config.target,paseoStartup:paseoStartup(config),cloudEnabled:config.cloudEnabled,apiOrigin:config.apiOrigin||null,pairings:config.pairs.map(p=>({pairId:p.pairId,apiOrigin:p.apiOrigin||config.apiOrigin||null,active:p.active,revokedAt:p.revokedAt||null,expiresAt:p.expiresAt||null})),runtime,...windowsStatus(dir,runtime),service:await serviceStatus(definition),updates:selected??{enabled:installed,reason:installed?'MANAGED_BOOTSTRAP_REQUIRED':'SOURCE_CHECKOUT_MANUAL'}},null,2));return}
  if(action==='run'){if(runtimeHasLiveOwner(dir))throw Error('CLI_ALREADY_RUNNING');if(process.env.MOREMOTE_MANAGED_CHILD){try{await runRuntime(dir,VERSION)}finally{if(process.connected)process.disconnect()}return}if(selected||await packageManaged()){await ensureManaged(dir);try{process.exitCode=await runSupervisor(dir)}finally{if(process.connected)process.disconnect()}}else await runRuntime(dir,VERSION);return}
  if(action==='stop'){await stopOwned(dir,definition);console.log('MoRemote CLI stopped; official Paseo unchanged.');return}
- if((action==='setup'||action==='service-install')&&args.yes)await assertServiceRewritable(definition);
+ if(action==='service-install'&&args.yes)await assertServiceRewritable(definition);
  if(action==='setup'){
-  let preparedEntry:string|undefined;
-  let lingerEnabled:boolean|null=null;
-  await setupEnrollment(dir,{yes:!!args.yes,stopOwned:()=>stopOwned(dir,definition),authenticate:async current=>{
-   const official=new OfficialClient(current);try{await official.connect();return {serverId:official.info()!.serverId}}finally{await official.close()}
-  },prepare:async()=>{
-   preparedEntry=await setupServiceEntry(dir,fileURLToPath(new URL('../bin/moremote-cli.js',import.meta.url)));
-  },install:async()=>{
-   if(!preparedEntry)throw Error('SETUP_CAPABILITY_REQUIRED');
-   ({lingerEnabled}=await installService(currentDefinition(preparedEntry,dir)));
-  }});
+  if(!args.yes)throw Error('EXPLICIT_YES_REQUIRED');
+  const permission=await requestWindowsPermission(dir,'setup');
+  if(permission.state!=='ordinary'&&permission.state!=='unknown'){
+   console.log(JSON.stringify({notificationPermission:permission}));
+   if(permission.state!=='granted'&&permission.state!=='ready')process.exitCode=1;
+   return;
+  }
+  const lingerEnabled=await installEnrollment(dir);
   console.log('MoRemote CLI automatic enrollment and owned per-user service enabled. Official data unchanged.');
   if(lingerEnabled===false)console.error('LINGER_NOT_ENABLED: run sudo loginctl enable-linger $USER for headless reboot autostart.');
   return;
@@ -152,7 +150,10 @@ async function main(){
  }
  if(action==='service-install'){if(!args.yes)throw Error('EXPLICIT_YES_REQUIRED');await stopped(dir);await privateDirectory(dir);await withOfflineOwner(dir,async()=>saveConfig(dir,await loadConfig(dir)));const {lingerEnabled}=await installService(currentDefinition(await serviceEntry(dir),dir));console.log('MoRemote CLI per-user managed login registration installed; automatic updates enabled unless opted out. Official service unchanged.');if(lingerEnabled===false)console.error('LINGER_NOT_ENABLED: run sudo loginctl enable-linger $USER for headless reboot autostart.');return}
  if(action==='auto-update'){if(!!args.enable===!!args.disable)throw Error('SELECT_ENABLE_OR_DISABLE');console.log(JSON.stringify(await setAutoUpdate(dir,!!args.enable)));return}
- if(action==='update'){if(!args.yes||!args.version)throw Error('EXACT_VERSION_AND_YES_REQUIRED');const state=await queueUpdate(dir,args.version);console.log(JSON.stringify({installedVersion:args.version,activeVersion:state.active,activation:state.pending?'queued-for-supervisor-safe-boundary':'already-active',next:state.pending?'A running managed supervisor activates automatically; otherwise start run or service-install --yes.':null}));return}
+ if(action==='update'){if(!args.yes||!args.version)throw Error('EXACT_VERSION_AND_YES_REQUIRED');const state=await queueUpdate(dir,args.version);
+  const permission=process.platform==='win32'&&!state.pending&&state.enabled
+    ?{notificationPermission:await requestWindowsPermission(dir,'upgrade')}:windowsStatus(dir);
+  console.log(JSON.stringify({...permission,installedVersion:args.version,activeVersion:state.active,activation:state.pending?'queued-for-supervisor-safe-boundary':'already-active',next:state.pending?'A running managed supervisor activates automatically; otherwise start run or service-install --yes.':null}));return}
  if(action==='uninstall'){if(!args.yes)throw Error('EXPLICIT_YES_REQUIRED');try{await assertOwnedDirectory(dir)}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}await removeService(definition);await stopManagedRuntime(dir);await rm(join(dir,'managed'),{recursive:true,force:true});if(args.purge)await rm(dir,{recursive:true,force:true});console.log(args.purge?'MoRemote CLI-owned registration, managed install and local keys/journal removed. Official data unchanged.':'MoRemote CLI registration and managed install removed; local pairing keys/journal retained. Source checkout/global package removal remains with its package manager.');return}
  throw Error('UNKNOWN_COMMAND');
 }

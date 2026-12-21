@@ -1,3 +1,4 @@
+import {afterWindowsUpgrade,windowsStatus} from './windows-notifications.js';
 import {accessHint,ownerAccessCode,paseoAuthError} from './paseo-connection.js';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
@@ -68,6 +69,7 @@ export async function runRuntime(dir:string,version?:string){
  const startup=new PaseoStartup();
  let displayRevision=0,recoveryRevision=0,localRetryWake:AbortController|undefined,eventWake:AbortController|undefined;
  const release=await ownRuntime(dir,()=>({stage,lastError,activePairs,...accessHint(lastError),
+  ...windowsStatus(dir,{stage,paseoTransport:official?.transport,eventSubscriptionReady:official?.sdk.isConnected===true}),
   paseoTransport:official?.sdk.isConnected?official.transport:null,
   eventSubscriptionReady:official?.sdk.isConnected===true,version:version??null,paseoStartup:startup.status()}),stop);
  const enrollment=new LocalEnrollment(dir);
@@ -92,6 +94,7 @@ export async function runRuntime(dir:string,version?:string){
  if(process.platform==='win32'){
   const definition=currentDefinition(fileURLToPath(new URL('../bin/moremote-cli.js',import.meta.url)),dir);
   void migrateWindowsLoginRecovery(definition).catch(()=>{});
+  if(version)void afterWindowsUpgrade(dir,version,runtimeSignal).catch(()=>{});
  }
 
  while(!stopped&&!draining){

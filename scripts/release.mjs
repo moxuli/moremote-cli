@@ -33,7 +33,7 @@ if(mode==='pack'){
   assert.deepEqual(bytes,readFileSync(join(temp,second.filename)),'npm tarball must be byte-deterministic');
   const archived=JSON.parse(execFileSync('tar',['-xOf',join(temp,first.filename),'package/package.json'],{encoding:'utf8'}));identity(archived);
   const files=new Set(first.files.map(file=>file.path));
-  for(const file of ['bin/moremote-cli.js','bin/moremote-service.js','dist/cli.js','dist/runtime.js','dist/supervisor.js','dist/updater.js','dist/update-state.js','LICENSE','NOTICE'])assert(files.has(file),'Missing '+file);
+  for(const file of ['bin/moremote-cli.js','bin/moremote-service.js','bin/moremote-notification-permission.js','dist/windows-notifications.js','dist/cli.js','dist/runtime.js','dist/supervisor.js','dist/updater.js','dist/update-state.js','LICENSE','NOTICE'])assert(files.has(file),'Missing '+file);
   for(const file of files)assert(!/(^|\/)(node_modules|\.git|\.env)(\/|$)/.test(file),'Private/unwanted path '+file);
   const output='moxuli-moremote-'+pkg.version+'.tgz';writeFileSync(output,bytes);writeFileSync('SHA256SUMS',createHash('sha256').update(bytes).digest('hex')+'  '+output+'\n');
   console.log(output);
