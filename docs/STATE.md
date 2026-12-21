@@ -15,6 +15,11 @@ The [event-driven delivery decision](decisions/0002-event-driven-delivery.md)
 records why idle queue reads were removed, why notification actions open the
 conversation, and why terminal activities can use an already verified title.
 
+## Public 0.1.24 — 2026-12-21 UTC
+
+[Release and verification](releases/v0.1.24.md) covers projectless workspaces on
+Paseo 0.22, the 0.21 listener fallback and Windows elevation handling.
+
 ## Public 0.1.23 — 2026-12-21 UTC
 
 [Release and verification](releases/v0.1.23.md) covers local owner IPC on
