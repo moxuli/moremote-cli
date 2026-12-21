@@ -15,6 +15,7 @@ import { makeOffer } from '../src/pairing.ts';
 import { OperationJournal } from '../src/journal.ts';
 import { sealEnvelope, decode } from '../src/crypto.ts';
 import { requestControl, controlEndpoint } from '../src/control.ts';
+import { allowPaseoStartup } from '../src/windows-notifications.ts';
 function baseConfig(paseoHome: string, overrides: Partial<Config> = {}): Config {
   return {
     version: 1,
@@ -141,7 +142,11 @@ writeFileSync(${JSON.stringify(pidPath)}, ${JSON.stringify(published)});
       throw Error(label);
     };
 
-    await waitUntil(async () => waitingForCloud && (await readFile(startLog, 'utf8')).length > 0,
+    // An elevated or unverified Windows runtime never starts Paseo itself (hosted
+    // Windows runners are elevated). There the user's own Paseo appears instead.
+    const autostarts = await allowPaseoStartup();
+    if (!autostarts) await writeFile(pidPath, published);
+    await waitUntil(async () => waitingForCloud && (!autostarts || (await readFile(startLog, 'utf8')).length > 0),
       'CLOUD_REQUEST_BLOCKED_LOCAL_AUTOSTART', 5000);
     unblockCloud();
     await waitUntil(async () => {
@@ -160,8 +165,9 @@ writeFileSync(${JSON.stringify(pidPath)}, ${JSON.stringify(published)});
     await waitUntil(async () => subscriptions > previous &&
       (await requestControl(dir, 'status'))?.stage === 'cloud-enabled', 'RECONNECT_FAILED', 22000);
 
-    const starts = (await readFile(startLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
-    assert.deepEqual(starts, [['daemon', 'start', '--home', paseoHome, '--timeout', '15']]);
+    const starts = (await readFile(startLog, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean)
+      .map(line => JSON.parse(line));
+    assert.deepEqual(starts, autostarts ? [['daemon', 'start', '--home', paseoHome, '--timeout', '15']] : []);
     assert.equal((await requestControl(dir, 'stop'))?.ok, true);
     assert.equal((await exited)[0], 0);
     assert.equal(await readFile(pidPath, 'utf8'), published);

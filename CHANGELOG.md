@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+## 0.1.24 — 2026-12-22
+
 - Notify for conversations in workspaces without a project. Paseo 0.22 hides them from clients that do not opt in; the companion now opts in and uses the official 0.22.2 client.
-- Ask once for Windows notification permission during setup or a managed upgrade when the local Paseo worker is elevated. Preserve limited tasks on refusal and expose permission state to clients.
+- Connect to Paseo 0.22 through its private owner socket. Paseo 0.21 and earlier keep the previous listener with their local credential or password.
+- Ask once for Windows notification permission during setup or a managed upgrade when the local Paseo worker is elevated. Preserve limited tasks on refusal and expose permission state to clients. An elevated companion never starts Paseo itself.
 - Explain owner socket access failures in runtime status and connection diagnostics, including Windows privilege mismatches.
 
 ## 0.1.23 — 2026-12-21
