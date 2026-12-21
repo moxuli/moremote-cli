@@ -1,15 +1,12 @@
 // MoRemote adaptation: bounded read-only local credential selection and independent identity.
 // Upstream portions: Copyright (c) 2025-present Mohamed Boudra, Apache-2.0.
 // Changed for this companion; retained release license/provenance: licenses/Paseo-0.15.3.txt and NOTICE.
-import { readFileSync,statSync } from 'node:fs';
+import {openPaseo,paseoConnection} from './paseo-connection.js';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
 import { hostname } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
-import { createHostClient, parseHostTarget } from '@getpaseo/client/node';
 import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
 import { createHostChannelTransport } from '@getpaseo/client/internal/hosts';
-import { normalizeLoopbackToLocalhost, parseConnectionUri } from '@getpaseo/protocol/daemon-endpoints';
 import type { ServerInfoStatusPayload,AgentSnapshotPayload } from '@getpaseo/protocol/messages';
 import type { Config,Pair } from './config.js';
 import type { Command, OfficialOperations } from './operations.js';
@@ -26,10 +23,6 @@ export interface Attention{preview?:NotificationPreview;agentId:string;requestId
 type TerminalAttention={agentId:string;kind:'finished'|'error';timestamp:number;observedOrder:number};
 type TerminalRead={event:TerminalAttention;valid:boolean;next:TerminalAttention|null};
 type RequestRead={agentId?:string;observedOrder:number;stale:Set<string>};
-function boundedFile(path:string,max:number){if(statSync(path).size>max)throw Error('OFFICIAL_FILE_LIMIT');const raw=readFileSync(path,'utf8');if(Buffer.byteLength(raw)>max)throw Error('OFFICIAL_FILE_LIMIT');return raw}
-function normalizeTarget(target:string):string|null{try{const t=target.trim();if(t.startsWith('tcp://')){const p=parseConnectionUri(t);return normalizeLoopbackToLocalhost(p.isIpv6?'['+p.host+']:'+p.port:p.host+':'+p.port)}if(t.startsWith('unix://')||t.startsWith('pipe://'))return t;if(t.startsWith('/'))return 'unix://'+t;if(t.startsWith('\\\\.\\pipe\\'))return 'pipe://'+t;if(/^\d+$/.test(t))return 'localhost:'+t;return normalizeLoopbackToLocalhost(t)}catch{return null}}
-export function localListen(home:string){const lock=JSON.parse(boundedFile(join(home,'paseo.pid'),65536));if(typeof lock.listen!=='string'||lock.listen.length>4096)throw Error('INVALID_OFFICIAL_PID');return lock.listen as string}
-export function readLocalCredentialForTarget(home:string,target:string){try{const a=normalizeTarget(target),b=normalizeTarget(localListen(home));if(!a||!b||a!==b)return undefined;const token=boundedFile(join(home,'local-credential'),256).trim();return /^[A-Za-z0-9_-]{43}$/.test(token)?token:undefined}catch{return undefined}}
 export function projectTask(a:AgentSnapshotPayload){return {agentId:a.id,pendingRequests:a.pendingPermissions.map(request=>({requestId:request.id,request}))}}
 export class OfficialClient implements OfficialOperations{
  readonly sdk:DaemonClient;
@@ -50,8 +43,12 @@ export class OfficialClient implements OfficialOperations{
  private turnStarters=new Map<string,TurnStarter>();
  private requestVerdicts=new Map<string,Promise<Verdict>>();
  private closed=false;
- constructor(readonly config:Config,private journal?:OperationJournal,onDisplayChange?:()=>void){const target=config.target||localListen(config.paseoHome);const password=parseHostTarget(target).password||process.env.PASEO_PASSWORD;
- this.sdk=createHostClient(target,{clientId:config.clientId,clientType:'cli',appVersion:'moremote-cli/0.1.0',...(password?{password}:{localCredential:()=>readLocalCredentialForTarget(config.paseoHome,target)}),reconnect:{enabled:false},connectTimeoutMs:15000,logger:{debug(){},info(){},warn(){},error(){}}});this.liveDirectory=new LiveDirectory(this.sdk,onDisplayChange);}
+ readonly transport:ReturnType<typeof paseoConnection>['transport'];
+ constructor(readonly config:Config,private journal?:OperationJournal,onDisplayChange?:()=>void){
+ const connection=paseoConnection(config);
+ this.transport=connection.transport;
+ this.sdk=openPaseo(connection,config.clientId,15000);
+ this.liveDirectory=new LiveDirectory(this.sdk,onDisplayChange);}
  async connect(onAuthenticated?:()=>void){await this.sdk.connect();const info=this.info();if(!info||info.features?.explicitEventSubscriptions!==true){await this.sdk.close();throw Error('EXPLICIT_SUBSCRIPTIONS_REQUIRED')}if(this.config.daemonServerId&&info.serverId!==this.config.daemonServerId){await this.sdk.close();throw Error('DAEMON_IDENTITY_CHANGED')}
  onAuthenticated?.();
  this.serverId=info.serverId;this.journal?.retireGeneration(info.serverId,this.generation);

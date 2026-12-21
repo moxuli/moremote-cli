@@ -61,6 +61,21 @@ per-user operation.
 - **Lifecycle/diagnostics:** check, configure, run, status, stop, update, uninstall;
   only companion-owned resources may be changed or removed.
 
+### Local Paseo transport
+
+The runtime, setup, connection check and local host diagnostics share one
+connection selector. An explicit target stays explicit. Otherwise use the
+published owner IPC endpoint (private Unix socket or Windows named pipe).
+A matching live worker record supports upgrades under an older supervisor.
+Only missing owner advertisements permit legacy listener discovery. A
+failed owner connection retries discovery without forwarding credentials.
+The daemon identity pin and explicit event subscription still gate readiness.
+
+Runtime status reports `paseoTransport` (owner-ipc, listener, explicit or null)
+and `eventSubscriptionReady`. A rejected password handshake enters
+`authentication-failed` with `PASEO_PASSWORD_REQUIRED` or
+`PASEO_INCORRECT_PASSWORD`. Bounded reconnects re-read the endpoint.
+
 ## Pairing and privacy
 
 Pair the phone through an expiring one-use offer that pins a separate per-phone

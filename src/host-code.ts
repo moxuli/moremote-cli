@@ -3,30 +3,15 @@ import { mkdirSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createPrivateFile, inspectResource, removeOwnedResource, sameResource } from './resources.js';
-import { createHostClient, parseHostTarget } from '@getpaseo/client/node';
+import { parseHostTarget } from '@getpaseo/client/node';
 import { parseConnectionOfferFromUrl } from '@getpaseo/protocol/connection-offer';
 import QRCode from 'qrcode';
 import type { Config } from './config.js';
 import { discoverHostRoutes, type DirectRoute, type RouteOptions } from './host-routes.js';
-import { localListen, readLocalCredentialForTarget } from './official-client.js';
+import { openPaseo, paseoConnection } from './paseo-connection.js';
 
 export function openLocalClient(config: Config) {
-  const listen = localListen(config.paseoHome);
-  const target = config.target || listen;
-  const selected = parseHostTarget(target);
-  const local = parseHostTarget(listen);
-  // Address discovery runs here. Never attach this machine's routes to a remote target.
-  if (local.kind !== 'socket' || selected.kind !== 'socket' || local.offer || selected.offer ||
-      selected.url !== local.url || selected.socketPath !== local.socketPath) {
-    throw Error('LOCAL_PASEO_REQUIRED');
-  }
-  const password = selected.password || process.env.PASEO_PASSWORD;
-  return createHostClient(target, {
-    clientId: 'moremote-host-code-' + randomUUID(), clientType: 'cli',
-    ...(password ? { password } : { localCredential: () => readLocalCredentialForTarget(config.paseoHome, target) }),
-    connectTimeoutMs: 8000, reconnect: { enabled: false },
-    logger: { debug() {}, info() {}, warn() {}, error() {} },
-  });
+  return openPaseo(paseoConnection(config,true),'moremote-host-code-' + randomUUID(),8000);
 }
 
 function parseIdentity(url: string, serverId: string) {

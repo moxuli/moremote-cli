@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.23 — 2026-12-21
+
+- Restore local notification delivery after upgrading to Paseo 0.22. The companion uses the private owner socket by default and keeps the previous listener for older daemons.
+- Report Paseo authentication failures, the active transport and event subscription readiness in runtime status.
+
 ## 0.1.22 — 2026-12-19
 
 - Diagnose whether this computer is ready for local pairing without revealing pairing material, and accept local-only Bonjour aliases alongside a verified private listener.

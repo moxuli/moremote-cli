@@ -64,12 +64,20 @@ Requires Node **24.13.0 or later on Node 24** and npm. Dependency installation a
 npm ci --ignore-scripts
 npm run build
 node bin/moremote-cli.js --help
-node bin/moremote-cli.js configure --target 127.0.0.1:6767
+node bin/moremote-cli.js configure
 node bin/moremote-cli.js check --connect
 node bin/moremote-cli.js run
 ```
 
-The example endpoint is synthetic. Omit `--target` to use the official `paseo.pid` listen address under `PASEO_HOME` (otherwise the platform home’s `.paseo`). Auth follows the official CLI: target password, then `PASEO_PASSWORD`, otherwise a rotating local credential only when the selected target exactly matches the pid listen address after official normalization. Credentials are never printed or uploaded. The companion never upgrades Paseo.
+For a local daemon omit `--target`. The companion reads the selected Paseo
+home and prefers the private owner socket published by Paseo 0.22. On older
+versions it uses the original listener and local credential. Explicit targets
+retain their selected transport and password settings.
+
+Check `moremote-cli status` for `runtime.paseoTransport` and
+`runtime.eventSubscriptionReady`. If the stage is `authentication-failed`,
+check the selected target and its password. Local owner IPC needs no password.
+The companion never upgrades Paseo.
 
 ## Add a computer in MoRemote
 

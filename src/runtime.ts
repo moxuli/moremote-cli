@@ -1,3 +1,4 @@
+import {paseoAuthError} from './paseo-connection.js';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -66,7 +67,9 @@ export async function runRuntime(dir:string,version?:string){
  let detach:(()=>void)|undefined,closeJournal:(()=>void)|undefined,startupTask:Promise<void>|undefined;
  const startup=new PaseoStartup();
  let displayRevision=0,recoveryRevision=0,localRetryWake:AbortController|undefined,eventWake:AbortController|undefined;
- const release=await ownRuntime(dir,()=>({stage,lastError,activePairs,version:version??null,paseoStartup:startup.status()}),stop);
+ const release=await ownRuntime(dir,()=>({stage,lastError,activePairs,
+  paseoTransport:official?.sdk.isConnected?official.transport:null,
+  eventSubscriptionReady:official?.sdk.isConnected===true,version:version??null,paseoStartup:startup.status()}),stop);
  const enrollment=new LocalEnrollment(dir);
  try{
  if(!inspectResource(join(dir,'config.json'),'file',true))await saveConfig(dir,await loadConfig(dir));
@@ -280,7 +283,11 @@ export async function runRuntime(dir:string,version?:string){
  }catch(error){failure=error;if(!await observeRelayRetirement(config,dir,pair,cloud,error)&&!retryPaused(error))acquisitionFailed=true}}
  try{await enrollment.cleanup(config)}catch(error){failure=error}
  if(failure){lastError=failure instanceof CloudError?failure.code:'CLI_CYCLE_FAILED';stage='degraded';backoff=acquisitionFailed?Math.min(backoff*2,LIMITS.maxBackoffMs):LIMITS.pollMs}else{lastError=null;backoff=LIMITS.pollMs}
- }catch(error){lastError=error instanceof CloudError?error.code:'CLI_CYCLE_FAILED';stage='degraded';backoff=retryPaused(error)?LIMITS.pollMs:Math.min(backoff*2,LIMITS.maxBackoffMs)}
+ }catch(error){
+ const authError=openingOfficial?paseoAuthError(error):null;
+ lastError=authError??(error instanceof CloudError?error.code:'CLI_CYCLE_FAILED');
+ stage=authError?'authentication-failed':'degraded';
+ backoff=retryPaused(error)?LIMITS.pollMs:Math.min(backoff*2,LIMITS.maxBackoffMs)}
  // Pauses are shared only by relay origin, never reset by a cached rejection.
  // Other relays retain their normal local processing. If all are paused,
  // sleep to the first original deadline; stop still interrupts this wait.
