@@ -61,13 +61,26 @@ function checkOwnerEndpoint(home:string, endpoint:unknown):string {
 // Windows pipe transport. Supply an IPC-only dialer on both platforms.
 class OwnerAgent extends Agent {
   constructor(private readonly endpoint:string) { super(); }
-  override createConnection() { return createConnection({path:this.endpoint}); }
+  denied = false;
+  get isOwnerPipe() { return ownerPipe.test(this.endpoint); }
+  override createConnection() {
+    this.denied = false;
+    const socket = createConnection({path:this.endpoint});
+    // Capture the kernel result before the SDK converts it into a disconnect.
+    // A later error on a successfully opened pipe is not a dial failure.
+    const onError = (error:Error) => {
+      this.denied = hasCode(error,'EPERM') || hasCode(error,'EACCES');
+    };
+    socket.once('error',onError);
+    socket.once('connect',()=>socket.off('error',onError));
+    return socket;
+  }
 }
 
 function ipcConnection(endpoint:string) {
   const agent = new OwnerAgent(endpoint);
   // Only the WebSocket path and Host header come from this URL.
-  return {target:'ws://localhost/ws',auth:{webSocketAgent:()=>agent}};
+  return {target:'ws://localhost/ws',auth:{webSocketAgent:()=>agent},agent};
 }
 
 function listener(lock:RecordFields) {
@@ -114,13 +127,35 @@ export function paseoConnection(config:Config, localOnly=false) {
 }
 
 export function openPaseo(connection:ReturnType<typeof paseoConnection>, clientId:string, timeout:number) {
-  return createHostClient(connection.target,{
+  const sdk = createHostClient(connection.target,{
     clientId,clientType:'cli',appVersion:'moremote-cli/0.1.0',...connection.auth,
     reconnect:{enabled:false},connectTimeoutMs:timeout,logger:{debug(){},info(){},warn(){},error(){}},
   });
+  return {sdk, async connect() {
+    try { await sdk.connect(); }
+    catch (error) {
+      if ('agent' in connection && connection.agent.denied &&
+          (connection.transport === 'owner-ipc' || connection.agent.isOwnerPipe)) {
+        throw new OwnerAccessDenied();
+      }
+      throw error;
+    }
+  }};
+}
+
+export const ownerAccessCode = 'PASEO_OWNER_IPC_ACCESS_DENIED';
+class OwnerAccessDenied extends Error {
+  constructor() { super(ownerAccessCode); }
+}
+
+export function accessHint(code:unknown) {
+  return code === ownerAccessCode ? {
+    hint: 'Access to the local Paseo socket was denied. If Paseo runs as administrator on Windows, the companion needs the same privileges. Otherwise check socket permissions.',
+  } : {};
 }
 
 export function paseoAuthError(error:unknown) {
+  if (error instanceof OwnerAccessDenied) return ownerAccessCode;
   switch (getDaemonAuthFailureReason(error)) {
     case 'password_required': return 'PASEO_PASSWORD_REQUIRED';
     case 'incorrect_password': return 'PASEO_INCORRECT_PASSWORD';

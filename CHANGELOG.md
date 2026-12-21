@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Explain owner socket access failures in runtime status and connection diagnostics, including Windows privilege mismatches.
+
 ## 0.1.23 — 2026-12-21
 
 - Restore local notification delivery after upgrading to Paseo 0.22. The companion uses the private owner socket by default and keeps the previous listener for older daemons.

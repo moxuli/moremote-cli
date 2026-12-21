@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { Socket } from 'node:net';
+import { diagnoseHost } from '../src/host-doctor.ts';
 import { once } from 'node:events';
 import { readFile, chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -95,7 +97,7 @@ test('local Paseo authentication across the 0.22 upgrade', { timeout: 25000 }, a
     try {
       await subscribe();
       const doctor = openLocalClient(config);
-      try { await doctor.connect(); } finally { await doctor.close(); }
+      try { await doctor.connect(); } finally { await doctor.sdk.close(); }
       assert.equal(denied,0);
       assert.equal(subscriptions,2);
     } finally { delete process.env.PASEO_PASSWORD; }
@@ -109,6 +111,49 @@ test('local Paseo authentication across the 0.22 upgrade', { timeout: 25000 }, a
       await subscribe({...config,target:endpoint});
       await subscribe({...config,target:'pipe://'+endpoint});
     }
+  });
+  await t.test('owner pipe permission failures reach status and doctor without leaking the path',async context => {
+    // Simulate a kernel denial before the SDK replaces the socket error with a disconnect.
+    const original = Socket.prototype.connect;
+    let code = 'EPERM';
+    const blocked = context.mock.method(Socket.prototype,'connect',function(this:Socket,...args:unknown[]) {
+      const options = Array.isArray(args[0]) ? args[0][0] : args[0];
+      if (options?.path !== endpoint) return Reflect.apply(original,this,args);
+      queueMicrotask(()=>this.destroy(Object.assign(Error('private fixture '+endpoint),{code})));
+      return this;
+    });
+    const dir = await mkdtemp(join(windows ? tmpdir() : '/tmp','mr-denied-'));
+    context.after(() => rm(dir,{recursive:true,force:true}));
+    await saveConfig(dir,config);
+    const running = runRuntime(dir);
+    try {
+      let status;
+      for (let i=0; i<150; i++) {
+        status = await requestControl(dir,'status').catch(()=>null);
+        if (status?.lastError) break;
+        await sleep(30);
+      }
+      assert.equal(status?.lastError,'PASEO_OWNER_IPC_ACCESS_DENIED');
+      assert.equal(status.stage,'access-denied');
+      assert.equal(status.eventSubscriptionReady,false);
+      assert.match(String(status.hint),/administrator/);
+      assert.ok(!JSON.stringify(status).includes('private fixture'));
+      code = 'EACCES';
+      const diagnosis = await diagnoseHost(config,'fixture',false);
+      assert.equal(diagnosis.issue,'PASEO_OWNER_IPC_ACCESS_DENIED');
+      assert.ok(!JSON.stringify(diagnosis).includes('private fixture'));
+      code = 'ENOENT';
+      assert.equal((await diagnoseHost(config,'fixture',false)).issue,'LOCAL_STATUS_UNAVAILABLE');
+      blocked.mock.restore();
+      for (let i=0;i<200;i++) {
+        status = await requestControl(dir,'status').catch(()=>null);
+        if (status?.stage === 'local-only') break;
+        await sleep(50);
+      }
+      assert.equal(status?.eventSubscriptionReady,true);
+      assert.equal(status.lastError,null);
+      assert.equal(status.hint,undefined);
+    } finally { await requestControl(dir,'stop'); await running; }
   });
   await t.test('a matching Linux boot survives suspended time', {skip:process.platform!=='linux'},async () => {
     const bootId = (await readFile('/proc/sys/kernel/random/boot_id','utf8')).trim();

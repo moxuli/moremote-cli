@@ -26,6 +26,7 @@ type RequestRead={agentId?:string;observedOrder:number;stale:Set<string>};
 export function projectTask(a:AgentSnapshotPayload){return {agentId:a.id,pendingRequests:a.pendingPermissions.map(request=>({requestId:request.id,request}))}}
 export class OfficialClient implements OfficialOperations{
  readonly sdk:DaemonClient;
+ private readonly connectSession:()=>Promise<void>;
  private subscription:ReturnType<DaemonClient['observeEvents']>|undefined;
  private liveDirectory:LiveDirectory;
  readonly generation=randomUUID();
@@ -47,9 +48,11 @@ export class OfficialClient implements OfficialOperations{
  constructor(readonly config:Config,private journal?:OperationJournal,onDisplayChange?:()=>void){
  const connection=paseoConnection(config);
  this.transport=connection.transport;
- this.sdk=openPaseo(connection,config.clientId,15000);
+ const session=openPaseo(connection,config.clientId,15000);
+ this.sdk=session.sdk;
+ this.connectSession=session.connect;
  this.liveDirectory=new LiveDirectory(this.sdk,onDisplayChange);}
- async connect(onAuthenticated?:()=>void){await this.sdk.connect();const info=this.info();if(!info||info.features?.explicitEventSubscriptions!==true){await this.sdk.close();throw Error('EXPLICIT_SUBSCRIPTIONS_REQUIRED')}if(this.config.daemonServerId&&info.serverId!==this.config.daemonServerId){await this.sdk.close();throw Error('DAEMON_IDENTITY_CHANGED')}
+ async connect(onAuthenticated?:()=>void){await this.connectSession();const info=this.info();if(!info||info.features?.explicitEventSubscriptions!==true){await this.sdk.close();throw Error('EXPLICIT_SUBSCRIPTIONS_REQUIRED')}if(this.config.daemonServerId&&info.serverId!==this.config.daemonServerId){await this.sdk.close();throw Error('DAEMON_IDENTITY_CHANGED')}
  onAuthenticated?.();
  this.serverId=info.serverId;this.journal?.retireGeneration(info.serverId,this.generation);
  this.unlisten=this.sdk.subscribeRawMessages(message=>{

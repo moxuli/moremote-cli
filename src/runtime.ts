@@ -1,4 +1,4 @@
-import {paseoAuthError} from './paseo-connection.js';
+import {accessHint,ownerAccessCode,paseoAuthError} from './paseo-connection.js';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -67,7 +67,7 @@ export async function runRuntime(dir:string,version?:string){
  let detach:(()=>void)|undefined,closeJournal:(()=>void)|undefined,startupTask:Promise<void>|undefined;
  const startup=new PaseoStartup();
  let displayRevision=0,recoveryRevision=0,localRetryWake:AbortController|undefined,eventWake:AbortController|undefined;
- const release=await ownRuntime(dir,()=>({stage,lastError,activePairs,
+ const release=await ownRuntime(dir,()=>({stage,lastError,activePairs,...accessHint(lastError),
   paseoTransport:official?.sdk.isConnected?official.transport:null,
   eventSubscriptionReady:official?.sdk.isConnected===true,version:version??null,paseoStartup:startup.status()}),stop);
  const enrollment=new LocalEnrollment(dir);
@@ -286,7 +286,7 @@ export async function runRuntime(dir:string,version?:string){
  }catch(error){
  const authError=openingOfficial?paseoAuthError(error):null;
  lastError=authError??(error instanceof CloudError?error.code:'CLI_CYCLE_FAILED');
- stage=authError?'authentication-failed':'degraded';
+ stage=authError===ownerAccessCode?'access-denied':authError?'authentication-failed':'degraded';
  backoff=retryPaused(error)?LIMITS.pollMs:Math.min(backoff*2,LIMITS.maxBackoffMs)}
  // Pauses are shared only by relay origin, never reset by a cached rejection.
  // Other relays retain their normal local processing. If all are paused,

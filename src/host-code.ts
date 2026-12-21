@@ -8,7 +8,7 @@ import { parseConnectionOfferFromUrl } from '@getpaseo/protocol/connection-offer
 import QRCode from 'qrcode';
 import type { Config } from './config.js';
 import { discoverHostRoutes, type DirectRoute, type RouteOptions } from './host-routes.js';
-import { openPaseo, paseoConnection } from './paseo-connection.js';
+import { openPaseo, paseoConnection, ownerAccessCode } from './paseo-connection.js';
 
 export function openLocalClient(config: Config) {
   return openPaseo(paseoConnection(config,true),'moremote-host-code-' + randomUUID(),8000);
@@ -53,9 +53,9 @@ function publishRoutes(serverId: string, direct: DirectRoute[]) {
 }
 
 async function hostLink(config: Config, options: RouteOptions) {
-  const client = openLocalClient(config);
+  const {sdk:client,connect} = openLocalClient(config);
   try {
-    await client.connect();
+    await connect();
     const serverId = client.getLastServerInfoMessage()?.serverId;
     if (!serverId || (config.daemonServerId && config.daemonServerId !== serverId)) {
       throw Error('DAEMON_IDENTITY_CHANGED');
@@ -78,6 +78,7 @@ async function hostLink(config: Config, options: RouteOptions) {
 }
 
 const failures = new Set([
+  ownerAccessCode,
   'LOCAL_PASEO_REQUIRED', 'DAEMON_IDENTITY_CHANGED', 'PASEO_PASSWORD_REQUIRED',
   'UPGRADE_PASEO_FOR_PASSWORD_STATUS', 'ENABLE_PASEO_RELAY', 'TAILSCALE_LISTENER_OR_SERVE_REQUIRED',
   'PRIVATE_LAN_HOSTNAME_DENIED', 'PRIVATE_LAN_NAME_MISMATCH', 'PRIVATE_LAN_PROBE_FAILED',

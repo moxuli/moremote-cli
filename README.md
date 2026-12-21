@@ -79,6 +79,13 @@ Check `moremote-cli status` for `runtime.paseoTransport` and
 check the selected target and its password. Local owner IPC needs no password.
 The companion never upgrades Paseo.
 
+If status shows `access-denied` and `PASEO_OWNER_IPC_ACCESS_DENIED`, check
+the permissions of the local Paseo socket. Windows can deny a limited login
+task access to a named pipe created by an administrator. Compare the privilege
+levels of Paseo and the companion service. Prefer running both without elevation
+when possible. A successful check in an administrator terminal only verifies
+that terminal's access. Confirm the background subscription in `status`.
+
 ## Add a computer in MoRemote
 
 Run `moremote-cli doctor --json` to check the local daemon, password,
