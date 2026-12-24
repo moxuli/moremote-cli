@@ -5,7 +5,9 @@ owner's finished turn alerts while work is awaited, a self-started one only when
 last. After review, one record per finished turn decides instead of shared state per
 conversation; a silent finish survives reconnects. A second review added turns nobody
 spoke in, finishes followed by a queued message, one alert across reconnects without a timeline
-and the lock screen's final announcement. No npm release.
+and the lock screen's final announcement. `npm run check` passed ten times in a row on 553ba1f:
+463 tests, 462 passed, one Linux-only test skipped. Tests that start a process allow for a slow
+start, and none starts the Paseo installed on the machine. No npm release.
 
 Unreleased. [Host connection codes](specs/01-architecture.md#host-connection-codes)
 combine the running daemon's relay with Tailscale and explicitly selected

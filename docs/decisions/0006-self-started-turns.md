@@ -63,8 +63,6 @@ A missing fact, untagged turn or failed read alerts, as in 0003 item 7.
 - A provider's own wake-up timer is not on the wire, so such a turn counts as the last one.
 - A command that never ends, such as a development server, counts as awaited work.
 - A heartbeat that ends by expiry can leave the schedule up to one interval after its last run.
-- If Paseo merges a finish and the next foreground turn into one update, the finish is not
-  visible and does not alert.
 - If a turn's start cleared the unread mark, reading the conversation while that turn runs
   changes nothing Paseo reports. An undelivered alert of the turn before is then still sent.
 - The journal keeps which turn is a conversation's silent finish, for seven days. After a reconnect or
@@ -72,8 +70,8 @@ A missing fact, untagged turn or failed read alerts, as in 0003 item 7.
   meanwhile is not. Archiving or removing the conversation drops it.
 - Without the live directory or while disconnected, a finish and a next turn between two views
   stay unseen, so the owner's finish does not alert if a self-started one followed meanwhile.
-- A finish directly followed by a queued message alerts only from the live directory and only with
-  the completion stamp. Paseo versions or providers without `turnMetrics` give no evidence; that
+- A finish that reaches the companion only as the change to the next foreground turn, as with a
+  queued message, alerts only from the live directory and only with the completion stamp. Paseo versions or providers without `turnMetrics` give no evidence; that
   reply then waits for the conversation's next alert.
 - A question does not remove an older finish from the companion's queue. The phone replaces it on
   display.
