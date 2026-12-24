@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.25 — 2026-12-25
+
 - Notify when a reply to your own message finishes, even while sub-agents still run or another turn starts right after it. Such a finish could be missed before.
 - Stay silent for turns a conversation starts itself while it still waits for sub-agents, background commands or a heartbeat, then notify once when nothing is left.
 - Replace a conversation's older pending notification with the newer one.
