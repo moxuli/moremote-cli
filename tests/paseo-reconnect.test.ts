@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocketServer } from 'ws';
 import { wrapSessionMessage } from '@getpaseo/protocol/messages';
@@ -16,6 +16,7 @@ import { OperationJournal } from '../src/journal.ts';
 import { sealEnvelope, decode } from '../src/crypto.ts';
 import { requestControl, controlEndpoint } from '../src/control.ts';
 import { allowPaseoStartup } from '../src/windows-notifications.ts';
+import { paseoLauncher } from './paseo-launcher-fixture.ts';
 function baseConfig(paseoHome: string, overrides: Partial<Config> = {}): Config {
   return {
     version: 1,
@@ -32,7 +33,6 @@ test('one local start during cloud delay, then reconnect across supervisor repla
   const root = await mkdtemp(join(process.platform === 'win32' ? tmpdir() : '/tmp', 'mrw-e2e-'));
   const dir = join(root, 'cli');
   const paseoHome = join(root, 'paseo');
-  const binDir = join(root, 'bin');
   const startLog = join(root, 'paseo-starts.jsonl');
   const credToken = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE';
 
@@ -85,29 +85,15 @@ test('one local start during cloud delay, then reconnect across supervisor repla
   let exited: Promise<unknown> | undefined;
 
   try {
-    await Promise.all([mkdir(paseoHome, { mode: 0o700 }), mkdir(binDir, { mode: 0o700 })]);
+    await mkdir(paseoHome, { mode: 0o700 });
     await writeFile(join(paseoHome, 'daemon-keypair.json'), '{}', { mode: 0o600 });
     await writeFile(join(paseoHome, 'server-id'), 'srv_watchdog_e2e\n', { mode: 0o600 });
     await writeFile(join(paseoHome, 'local-credential'), credToken + '\n', { mode: 0o600 });
 
-    const fakeScript = join(root, 'fake-paseo.mjs');
-    await writeFile(
-      fakeScript,
-      `import { appendFileSync, writeFileSync } from 'node:fs';
+    const launcher = await paseoLauncher(root, `import { appendFileSync, writeFileSync } from 'node:fs';
 appendFileSync(${JSON.stringify(startLog)}, JSON.stringify(process.argv.slice(2)) + '\\n');
 writeFileSync(${JSON.stringify(pidPath)}, ${JSON.stringify(published)});
-`,
-      { mode: 0o600 },
-    );
-
-    if (process.platform === 'win32') {
-      const pkgDir = join(binDir, 'node_modules', '@getpaseo', 'cli'), pkgBin = join(pkgDir, 'bin');
-      await mkdir(pkgBin, { recursive: true });
-      await writeFile(join(pkgDir, 'package.json'), JSON.stringify({ name: '@getpaseo/cli', type: 'module' }));
-      await writeFile(join(pkgBin, 'paseo'), `import ${JSON.stringify(pathToFileURL(fakeScript).href)};\n`);
-    } else {
-      await writeFile(join(binDir, 'paseo'), `#!/bin/sh\nexec "${process.execPath}" "${fakeScript}" "$@"\n`, { mode: 0o755 });
-    }
+`);
 
     await saveConfig(dir, baseConfig(paseoHome, {
       daemonServerId: 'srv_watchdog_e2e', cloudEnabled: true, allowLoopbackHttp: true, apiOrigin, pairs: [pair],
@@ -128,7 +114,7 @@ writeFileSync(${JSON.stringify(pidPath)}, ${JSON.stringify(published)});
     assert.ok(Buffer.byteLength(controlEndpoint(dir)) < 100 || process.platform === 'win32');
     child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', "import { runRuntime } from './src/runtime.ts'; await runRuntime(process.argv[1]); process.disconnect?.();", dir], {
       cwd: fileURLToPath(new URL('..', import.meta.url)),
-      env: { ...process.env, HOME: root, USERPROFILE: root, INVOCATION_ID: '', PASEO_PASSWORD: '', PATH: `${binDir}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? ''}` },
+      env: { ...process.env, HOME: root, USERPROFILE: root, INVOCATION_ID: '', PASEO_PASSWORD: '', ...launcher },
       stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
     });
     exited = once(child, 'exit');
