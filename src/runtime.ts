@@ -33,14 +33,18 @@ export async function queueAttention(journal:OperationJournal,pair:Pair,event:At
  const payload:Attention={agentId:event.agentId,kind:event.kind,timestamp:event.timestamp,...(event.requestId?{requestId:event.requestId}:{}),...(event.requestBinding?{requestBinding:event.requestBinding}:{})};
  // A bound request notice belongs to its exact occurrence, not its snapshot clock.
  // Keep the legacy source identity for callers without authoritative occurrences.
- const id=event.requestId&&event.occurrence?stableId([pair.pairId,event.agentId,event.kind,event.requestId,'occurrence',event.occurrence.occurrenceId]):stableId([pair.pairId,event.agentId,event.kind,event.requestId||'',event.sourceFingerprint||'',event.requestId&&!event.sourceFingerprint?null:event.timestamp]);const issuedAt=event.timestamp;const envelope=await sealEnvelope(decode(pair.rootKey,32),{version:1,pairId:pair.pairId,id,channel:'attention',issuedAt,expiresAt:issuedAt+LIMITS.snapshotMs},payload);
+ const byTime=stableId([pair.pairId,event.agentId,event.kind,event.requestId||'',event.sourceFingerprint||'',event.requestId&&!event.sourceFingerprint?null:event.timestamp]);
+ const id=event.turnId?stableId([pair.pairId,event.agentId,event.kind,'turn',event.turnId]):event.requestId&&event.occurrence?stableId([pair.pairId,event.agentId,event.kind,event.requestId,'occurrence',event.occurrence.occurrenceId]):byTime;
+ // A finish is one alert per turn. Before 0.1.25, or without a turn in evidence, its time identified it.
+ if(!event.requestId&&([id,byTime].some(known=>journal.hasAttention(pair.pairId,known))||journal.alertedAfter(event.agentId,event.timestamp)))return;
+ const issuedAt=event.timestamp;const envelope=await sealEnvelope(decode(pair.rootKey,32),{version:1,pairId:pair.pairId,id,channel:'attention',issuedAt,expiresAt:issuedAt+LIMITS.snapshotMs},payload);
  const preview=includePreview&&event.preview?await encryptNotificationPreview(pair,envelope,{agentId:event.agentId,kind:event.kind,timestamp:event.timestamp},event.preview):undefined;
  const topic=await presenceTopic(decode(pair.rootKey,32),pair.pairId,event.agentId);if(event.occurrence&&!journal.isCurrent(event.occurrence))return;
  journal.queueAttention(pair.pairId,id,envelope.expiresAt,{id,kind:event.kind,topic,envelope,...(preview?{preview}:{})},payload,
   // An alert first seen when already old is released before its envelope expires.
   event.deferUntil!==undefined&&event.deferralKey?{notBefore:Math.min(event.deferUntil,envelope.expiresAt-DEFER_EXPIRY_MARGIN_MS),key:event.deferralKey}:undefined);
  // Decision 0006: a newer alert of the same conversation replaces the older one, sent or not.
- if(!event.requestId)journal.syncAttention(event.agentId,true,event.timestamp);
+ if(!event.requestId&&event.deferUntil===undefined)journal.syncAttention(event.agentId,true,event.timestamp);
 }
 export async function boundAttention(journal:OperationJournal,pair:Pair,event:Attention,official:Pick<OfficialClient,'requestContext'|'generation'>){
  if(!event.requestId)return event;

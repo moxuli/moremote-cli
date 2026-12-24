@@ -25,9 +25,9 @@ export class LiveDirectory {
   private generation?: string;
   private head = -1;
   private workspaceDirectory:LiveWorkspaces;
-  /** `observed` receives every accepted update, with the last observation of the turn before it. */
+  /** `observed` receives every accepted update, with the last observation of the turn before it; null once archived or removed. */
   constructor(private sdk: DaemonClient, private changed:()=>void=()=>{},
-    private observed:(previous:AgentSnapshotPayload|undefined,agent:AgentSnapshotPayload)=>void=()=>{}) {this.workspaceDirectory=new LiveWorkspaces(sdk)}
+    private observed:(agentId:string,agent:AgentSnapshotPayload|null,previous?:AgentSnapshotPayload)=>void=()=>{}) {this.workspaceDirectory=new LiveWorkspaces(sdk)}
   setEnabled(enabled: boolean, enrich: boolean = enabled) {
     if (!enabled) { this.stop(); return; }
     if (this.owner) {this.workspaceDirectory.setEnabled(enrich);return; }
@@ -51,6 +51,7 @@ export class LiveDirectory {
         if (value.seq !== undefined && value.seq <= this.head) return;
         if (value.seq !== undefined) this.head=value.seq;
         if (value.kind === 'remove' || value.agent.archivedAt || value.agent.internal) {
+          this.observed(id, null);
           if(this.rows.delete(id))this.changed();
           return;
         }
@@ -85,7 +86,7 @@ export class LiveDirectory {
             Number(active(b.agent))-Number(active(a.agent)) || b.agent.updatedAt.localeCompare(a.agent.updatedAt));
           this.rows = new Map(ranked.slice(0,100).map(row => [row.agent.id, row]));
         }
-        this.observed(before, agent);
+        this.observed(id, agent, before);
         if(needsUpdate)this.changed();
       },
       error: () => { if (this.owner === owner) this.stop(); },

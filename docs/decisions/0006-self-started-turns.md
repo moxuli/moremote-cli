@@ -22,7 +22,12 @@ would be noise while the conversation waits.
    for five seconds, because a finished background command leaves the roster just before it
    starts the next turn. Reading it or a new turn retires it.
 4. **Questions, permissions and errors alert at once**, as before.
-5. **A newer alert supersedes the conversation's older ones.**
+5. **A newer alert supersedes the conversation's older ones.** An undelivered alert is also
+   withdrawn when the owner reads the conversation, but not when a new turn clears the mark.
+6. **One record per finished turn, one place that decides.** The live directory, the daemon's
+   event and the poll only report what they saw. `FinishedTurns` keeps one record per turn, so
+   turns never share an owner, a read or a wait, and every path passes the same five seconds.
+   Errors and requests do not go through it and never wait for it.
 
 Delegated conversations stay silent (0005). A Bot's own completions all alert (0004).
 
@@ -33,8 +38,13 @@ Delegated conversations stay silent (0005). A Bot's own completions all alert (0
 - Awaited: `waitingOn` (or `backgroundWork.runningCount`), `backgroundWork.heartbeatCount`,
   `nextTurnPending` and pending requests. A heartbeat's last run is known when Paseo ends the
   schedule and the count drops.
-- A finish while an earlier one is unread keeps the earlier `attentionTimestamp`. The alert then
-  carries the time of the finish or of its release, so it is a new alert.
+- A finish while an earlier one is unread keeps the earlier `attentionTimestamp`. The turn's id
+  identifies the alert instead, also after a reconnect; the clock does so only for a turn
+  without one. The alert carries the time of the finish or of its release.
+- `updatedAt` orders two views of a conversation. An answer older than the live directory's row
+  decides nothing.
+- Read by the owner: the unread mark is gone and no new turn shows. Paseo clears the mark for a
+  new turn in the same update that shows the turn.
 
 A missing fact, untagged turn or failed read alerts, as in 0003 item 7.
 
@@ -45,4 +55,9 @@ A missing fact, untagged turn or failed read alerts, as in 0003 item 7.
 - A heartbeat that ends by expiry can leave the schedule up to one interval after its last run.
 - If Paseo merges a finish and the next foreground turn into one update, the finish is not
   visible and does not alert.
-- Holds live in memory. After a restart the poll decides an unread finish again.
+- If a turn's start cleared the unread mark, reading the conversation while that turn runs
+  changes nothing Paseo reports. An undelivered alert of the turn before is then still sent.
+- The journal keeps which conversation has a silent finish, for seven days. After a reconnect or
+  restart an unread one is decided again however old it is; one whose mark a running turn cleared
+  meanwhile is not. Archiving or removing the conversation drops it.
+- Without the live directory, a finish and a next turn between two polls stay unseen.

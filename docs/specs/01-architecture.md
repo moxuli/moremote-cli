@@ -181,7 +181,9 @@ supersedes the conversation's older ones. The [self-started turn
 decision](../decisions/0006-self-started-turns.md) lists the facts and limits.
 
 The live directory reports a finish at once. The daemon's attention event and the
-30-second snapshot remain fallbacks, and all three yield one alert per turn.
+30-second snapshot remain fallbacks. All three report to one record per turn, which
+alone decides, so each turn yields at most one alert, also across reconnects. Errors
+and requests alert on their own path.
 
 ## Action semantics for legacy deliveries
 

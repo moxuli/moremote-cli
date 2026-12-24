@@ -341,13 +341,14 @@ for(const ownedSubscriptions of [false,true])test(`real SDK wire (${ownedSubscri
      requiresAttention:false,attentionReason:null,attentionTimestamp:null,
      activeTurn:{turnId:`synthetic-title-turn-${index}`,startedAt:new Date(at-1000).toISOString()}};
     updateLiveAgent(inFlight);await flushWire();
+    // The directory alone reports a finish, so the exact state exists before its update.
+    currentAgent=exact;
+    const notice=Promise.withResolvers<Attention>();
+    const offTitle=official.onAttention(event=>{offTitle();notice.resolve(event);});
     if(order==='before-read'||knownTitle){
      updateLiveAgent(untitled);await flushWire();
      assert.equal(official.liveActivitySnapshot()?.agents[0].title,knownTitle,'a known title is ready for the first terminal publication');
     }
-    currentAgent=exact;
-    const notice=Promise.withResolvers<Attention>();
-    const offTitle=official.onAttention(event=>{offTitle();notice.resolve(event);});
     const held=Promise.withResolvers<()=>void>();holdAgentRead=held.resolve;
     announce('finished',at+4);
     const reply=await bounded(held.promise,2000,'TITLE_READ_NOT_STARTED');

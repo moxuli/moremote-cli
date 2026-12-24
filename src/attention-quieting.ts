@@ -54,10 +54,6 @@ export function quietCandidate(agent:AgentSnapshotPayload){
 export function followsFinishPolicy(agent:AgentSnapshotPayload){
  return label(agent,PARENT)===null&&label(agent,BOT)===null;
 }
-/** A Bot follows it only for the turns its owner spoke in. */
-export function finishObservedFor(agent:AgentSnapshotPayload,byOwner:boolean|undefined){
- return followsFinishPolicy(agent)||label(agent,PARENT)===null&&byOwner===true;
-}
 
 /** A Bot whose watcher still runs: labelled, not archived, not in error, its user spoke within its dormancy window. */
 export function isLiveBot(agent:AgentSnapshotPayload,now:number){
