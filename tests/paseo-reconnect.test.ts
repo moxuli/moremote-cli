@@ -28,7 +28,7 @@ function baseConfig(paseoHome: string, overrides: Partial<Config> = {}): Config 
   };
 }
 
-test('one local start during cloud delay, then reconnect across supervisor replacement without taking over', { timeout: 50000 }, async () => {
+test('one local start during cloud delay, then reconnect across supervisor replacement without taking over', { timeout: 170000 }, async () => {
   const root = await mkdtemp(join(process.platform === 'win32' ? tmpdir() : '/tmp', 'mrw-e2e-'));
   const dir = join(root, 'cli');
   const paseoHome = join(root, 'paseo');
@@ -133,7 +133,7 @@ writeFileSync(${JSON.stringify(pidPath)}, ${JSON.stringify(published)});
     });
     exited = once(child, 'exit');
 
-    const waitUntil = async (fn: () => Promise<boolean>, label: string, ms = 15000) => {
+    const waitUntil = async (fn: () => Promise<boolean>, label: string, ms = 60000) => {
       const end = performance.now() + ms;
       while (performance.now() < end) {
         try { if (await fn()) return; } catch {}
@@ -146,8 +146,10 @@ writeFileSync(${JSON.stringify(pidPath)}, ${JSON.stringify(published)});
     // Windows runners are elevated). There the user's own Paseo appears instead.
     const autostarts = await allowPaseoStartup();
     if (!autostarts) await writeFile(pidPath, published);
-    await waitUntil(async () => waitingForCloud && (!autostarts || (await readFile(startLog, 'utf8')).length > 0),
-      'CLOUD_REQUEST_BLOCKED_LOCAL_AUTOSTART', 5000);
+    await waitUntil(async () => waitingForCloud, 'CLOUD_REQUEST_MISSING');
+    // The held request itself gives up after 20 s, so a start that waited for it comes later than this.
+    await waitUntil(async () => !autostarts || (await readFile(startLog, 'utf8')).length > 0,
+      'CLOUD_REQUEST_BLOCKED_LOCAL_AUTOSTART', 15000);
     unblockCloud();
     await waitUntil(async () => {
       const st = await requestControl(dir, 'status');

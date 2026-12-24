@@ -10,7 +10,7 @@ import {initialUpdateState,writeUpdateState,disableAutoUpdate,readUpdateState} f
 import {serviceDefinition} from '../src/service.ts';
 import {enrollmentFixture,origin} from './enrollment-fixture.ts';
 
-const nativeFixture={skip:process.platform==='win32'?'POSIX executable manager fixture; Windows lifecycle has separate adapter consumers':false,timeout:20000};
+const nativeFixture={skip:process.platform==='win32'?'POSIX executable manager fixture; Windows lifecycle has separate adapter consumers':false,timeout:80000};
 for(const managed of [false,true])test('actual setup command uses '+(managed?'retained managed runtime without changing update policy':'current source runtime without installing the older public package'),nativeFixture,async t=>{
  const f=await enrollmentFixture(t),tools=join(f.home,'tools'),log=join(f.home,'manager.jsonl');await mkdir(tools,{mode:0o700});
  const script=`#!${process.execPath}

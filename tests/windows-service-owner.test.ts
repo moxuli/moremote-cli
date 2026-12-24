@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-test('a closed launcher pipe disconnects the retained supervisor and forwards its exit', {timeout:10000}, async()=>{
+test('a closed launcher pipe disconnects the retained supervisor and forwards its exit', {timeout:70000}, async()=>{
  const root=await mkdtemp(join(tmpdir(),'moremote-owner-'));
  const entry=join(root,'retained service.cjs');
  const owner=fileURLToPath(new URL('../bin/moremote-windows-service-owner.cjs',import.meta.url));

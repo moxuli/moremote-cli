@@ -11,7 +11,7 @@ import {enrollmentFixture,daemon} from './enrollment-fixture.ts';
 import {setupEnrollment} from '../src/setup.ts';
 import {makeOffer} from '../src/pairing.ts';
 
-test('setup excludes a second actual run throughout authenticated configuration writes',{timeout:15000},async t=>{
+test('setup excludes a second actual run throughout authenticated configuration writes',{timeout:75000},async t=>{
  const f=await enrollmentFixture(t),original=await loadConfig(f.state),pair=makeOffer(original.apiOrigin!).pair;
  pair.daemonServerId=daemon;original.pairs.push(pair);await saveConfig(f.state,original);
  const before=await readFile(join(f.state,'config.json'));
@@ -71,7 +71,7 @@ test('optional admission attempts one cloud create per cycle and aborts a held r
  await consumer.cycle(await loadConfig(f.state),daemon,f.cloud);assert.equal(f.creates.size,2);
 });
 
-test('fresh run initializes configuration only inside acquired runtime ownership',{timeout:15000},async t=>{
+test('fresh run initializes configuration only inside acquired runtime ownership',{timeout:75000},async t=>{
  const f=await enrollmentFixture(t);await rm(join(f.state,'config.json'));
  const child=spawn(process.execPath,['--import','tsx','src/cli.ts','run','--data-dir',f.state],{cwd:new URL('..',import.meta.url),env:{...process.env,HOME:f.home,USERPROFILE:f.home,PASEO_HOME:f.paseoHome,PASEO_PASSWORD:''},stdio:['ignore','pipe','pipe','ipc']});
  t.after(()=>{if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL')});

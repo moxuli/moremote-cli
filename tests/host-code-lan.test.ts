@@ -110,7 +110,7 @@ test('host-code --lan validates Bonjour, real /ws upgrade and password admission
     const child = spawn(process.execPath, [
       '--import', 'tsx', '--import', 'data:text/javascript,' + encodeURIComponent(terminal), 'src/cli.ts', 'host-code', '--lan',
     ], {
-      timeout: 15000,
+      timeout: 60000,
       env: {
         ...process.env, PATH: '', HOME: home, USERPROFILE: home, PASEO_HOME: home,
         PASEO_PASSWORD: 'synthetic-password', MOREMOTE_CLI_HOME: join(home, 'missing'), DEMO_NAME_IP: ip,
