@@ -20,7 +20,8 @@ import {BOT_GRACE_MS} from '../src/attention-quieting.ts';
 // (over IPC); its 3 s poll cadence is real, so each step waits for real cycles.
 const pairId='11111111-1111-4111-8111-111111111111',rootKey=Buffer.alloc(32,7);
 const MINUTE=60_000,CYCLE=3400;
-async function until(predicate:()=>boolean|Promise<boolean>,message:string,ms=12000){const end=performance.now()+ms;while(performance.now()<end){if(await predicate())return;await sleep(50)}throw Error(message)}
+// A hang limit, not an expectation: on a loaded machine the process alone can take 17 s to start.
+async function until(predicate:()=>boolean|Promise<boolean>,message:string,ms=60000){const end=performance.now()+ms;while(performance.now()<end){if(await predicate())return;await sleep(50)}throw Error(message)}
 async function body(req:IncomingMessage){let value='';for await(const chunk of req)value+=chunk;return value?JSON.parse(value):null}
 const iso=(offset:number)=>new Date(Date.now()+offset).toISOString();
 function snapshot(id:string,fields:Record<string,unknown>={}):AgentSnapshotPayload{
@@ -86,7 +87,7 @@ async function fixture(options:{botEscalated?:boolean}={}){
  return {start,stop,close,alerted,classified,deferred,answer,answerBot,resolves,snapshots:()=>snapshots,advance:(ms:number)=>child!.send({type:'advance',ms})};
 }
 
-test('a Bot-started question answered within two minutes never reaches the relay',{timeout:40000},async()=>{
+test('a Bot-started question answered within two minutes never reaches the relay',{timeout:100000},async()=>{
  const f=await fixture();try{
   f.start();await f.classified();
   f.advance(2*MINUTE-10_000);await sleep(CYCLE);
@@ -97,7 +98,7 @@ test('a Bot-started question answered within two minutes never reaches the relay
  }finally{await f.close()}
 });
 
-test('a Bot-started question still pending at three minutes alerts exactly once',{timeout:40000},async()=>{
+test('a Bot-started question still pending at three minutes alerts exactly once',{timeout:100000},async()=>{
  const f=await fixture();try{
   f.start();await f.classified();
   f.advance(BOT_GRACE_MS-15_000);await sleep(CYCLE);
@@ -108,7 +109,7 @@ test('a Bot-started question still pending at three minutes alerts exactly once'
  }finally{await f.close()}
 });
 
-test('a Bot waiting on its owner holds the fallback until it is free',{timeout:40000},async()=>{
+test('a Bot waiting on its owner holds the fallback until it is free',{timeout:100000},async()=>{
  const f=await fixture({botEscalated:true});try{
   f.start();await f.classified();
   await until(async()=>(await f.alerted()).includes('synthetic-bot'),'BOT_QUESTION_NOT_ALERTED');
@@ -123,7 +124,7 @@ test('a Bot waiting on its owner holds the fallback until it is free',{timeout:4
  }finally{await f.close()}
 });
 
-test('a restart one minute in alerts at three minutes, not four',{timeout:40000},async()=>{
+test('a restart one minute in alerts at three minutes, not four',{timeout:100000},async()=>{
  const f=await fixture();try{
   f.start();await f.classified();
   f.advance(MINUTE);await sleep(CYCLE);await f.stop();

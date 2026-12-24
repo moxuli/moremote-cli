@@ -10,7 +10,7 @@ async function fixture(home:string){
  const manager=await absentServiceManager(home);
  assert.equal(new URL(manager.preload).protocol,'file:');
  const cli=(args:string[])=>new Promise<{code:number|null;out:string;error:string}>((resolve,reject)=>{
-  const child=spawn(process.execPath,['--import','tsx','--import',manager.preload,'src/cli.ts',...args],{cwd:new URL('..',import.meta.url),env:{...process.env,HOME:home,USERPROFILE:home,LOCALAPPDATA:home,XDG_CONFIG_HOME:join(home,'config'),XDG_STATE_HOME:join(home,'statebase'),PASEO_HOME:join(home,'paseo'),PASEO_PASSWORD:'',MOREMOTE_CLI_HOME:join(home,'state')},stdio:['ignore','pipe','pipe'],timeout:15000,killSignal:'SIGKILL'});
+  const child=spawn(process.execPath,['--import','tsx','--import',manager.preload,'src/cli.ts',...args],{cwd:new URL('..',import.meta.url),env:{...process.env,HOME:home,USERPROFILE:home,LOCALAPPDATA:home,XDG_CONFIG_HOME:join(home,'config'),XDG_STATE_HOME:join(home,'statebase'),PASEO_HOME:join(home,'paseo'),PASEO_PASSWORD:'',MOREMOTE_CLI_HOME:join(home,'state')},stdio:['ignore','pipe','pipe'],timeout:60000,killSignal:'SIGKILL'});
   let out='',error='';child.stdout.on('data',chunk=>{out+=chunk});child.stderr.on('data',chunk=>{error+=chunk});
   child.once('error',reject);child.once('close',code=>resolve({code,out,error}));
  });
