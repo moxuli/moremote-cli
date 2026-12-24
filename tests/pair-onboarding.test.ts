@@ -89,7 +89,7 @@ async function fixture(t:test.TestContext,origin=production,onCreate?:()=>Promis
  const preload='data:text/javascript,'+encodeURIComponent(`const realFetch=globalThis.fetch;globalThis.fetch=(input,init)=>{const url=new URL(String(input));if(url.origin!==${JSON.stringify(origin)})throw Error('UNEXPECTED_TEST_ORIGIN');return realFetch('http://127.0.0.1:${relayAddress.port}'+url.pathname,init)};`);
  const cli=(args:string[])=>{
   const {promise,resolve,reject}=Promise.withResolvers<{code:number|null;out:string;error:string}>();
-  const child=spawn(process.execPath,['--import','tsx','--import',manager.preload,'--import',preload,'src/cli.ts',...args],{cwd:new URL('..',import.meta.url),env:{...process.env,HOME:home,USERPROFILE:home,LOCALAPPDATA:home,XDG_CONFIG_HOME:join(home,'config'),XDG_STATE_HOME:join(home,'statebase'),PASEO_HOME:paseoHome,PASEO_PASSWORD:'',MOREMOTE_CLI_HOME:state},stdio:['ignore','pipe','pipe'],timeout:15000,killSignal:'SIGKILL'});
+  const child=spawn(process.execPath,['--import','tsx','--import',manager.preload,'--import',preload,'src/cli.ts',...args],{cwd:new URL('..',import.meta.url),env:{...process.env,HOME:home,USERPROFILE:home,LOCALAPPDATA:home,XDG_CONFIG_HOME:join(home,'config'),XDG_STATE_HOME:join(home,'statebase'),PASEO_HOME:paseoHome,PASEO_PASSWORD:'',MOREMOTE_CLI_HOME:state},stdio:['ignore','pipe','pipe'],timeout:60000,killSignal:'SIGKILL'});
   let out='',error='';child.stdout.on('data',chunk=>out+=chunk);child.stderr.on('data',chunk=>error+=chunk);
   child.once('error',reject);child.once('close',code=>resolve({code,out,error}));
   return promise;
@@ -105,7 +105,7 @@ async function fixture(t:test.TestContext,origin=production,onCreate?:()=>Promis
  return {home,state,paseoHome,cli,hellos,cloudRequests,verifyOfficial,target:'tcp://127.0.0.1:'+address.port+'?password=synthetic-explicit-password'};
 }
 
-test('explicit pair discovers existing official connection and enrolls on production without configure; diagnostics never opt in', {timeout:30000},async t=>{
+test('explicit pair discovers existing official connection and enrolls on production without configure; diagnostics never opt in', {timeout:120000},async t=>{
  const f=await fixture(t);
  const fresh=await loadConfig(f.state);assert.equal(fresh.cloudEnabled,false);assert.equal(fresh.apiOrigin,undefined);
  for(const args of [['check'],['status'],['check','--connect']]){
@@ -126,7 +126,7 @@ test('explicit pair discovers existing official connection and enrolls on produc
  await f.verifyOfficial();
 });
 
-test('explicit pair opts in on configured custom origin without retargeting retained pair authority', {timeout:30000},async t=>{
+test('explicit pair opts in on configured custom origin without retargeting retained pair authority', {timeout:120000},async t=>{
  const origin='https://synthetic-custom-relay.example.test',f=await fixture(t,origin);
  const configured=await f.cli(['configure','--api-origin',origin,'--target',f.target]);assert.equal(configured.code,0,configured.error);
  const config=await loadConfig(f.state);assert.equal(config.cloudEnabled,false);
@@ -141,7 +141,7 @@ test('explicit pair opts in on configured custom origin without retargeting reta
  await f.verifyOfficial({kind:'password',password:'synthetic-explicit-password'});
 });
 
-test('pair rejects invalid configured origin and pinned daemon mismatch before cloud enrollment', {timeout:30000},async t=>{
+test('pair rejects invalid configured origin and pinned daemon mismatch before cloud enrollment', {timeout:120000},async t=>{
  const f=await fixture(t);
  const config:Config={...(await loadConfig(f.state)),paseoHome:f.paseoHome,apiOrigin:'http://synthetic-insecure.example.test',cloudEnabled:false};
  await saveConfig(f.state,config);
@@ -156,7 +156,7 @@ test('pair rejects invalid configured origin and pinned daemon mismatch before c
  await f.verifyOfficial();
 });
 
-test('startup policy cannot race an expert pairing waiting for activation', {timeout:30000}, async t => {
+test('startup policy cannot race an expert pairing waiting for activation', {timeout:120000}, async t => {
  let competing: number | null = null;
  const f = await fixture(t, production, async () => {
   competing = (await f.cli(['configure','--paseo-startup','external'])).code;

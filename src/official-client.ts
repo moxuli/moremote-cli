@@ -16,7 +16,9 @@ import { LIMITS } from './limits.js';
 import {buildNotificationPreview,type NotificationPreview} from './notification-preview.js';
 import {LiveDirectory} from './live-directory.js';
 import {evidenceForCommand,contentDigest,type Evidence} from './evidence.js';
-import {BOT_GRACE_MS,classify,quietCandidate,turnStarterFrom,type AgentReads,type AttentionKind,type TurnStarter,type Verdict} from './attention-quieting.js';
+import {clock,finishedTurn,isUnreadFinish,ownerRead,FINISH_SETTLE_MS,type Finish} from './finish-policy.js';
+import {FinishedTurns} from './finished-turns.js';
+import {BOT_GRACE_MS,classify,followsFinishPolicy,quietCandidate,turnStarterFrom,type AgentReads,type AttentionKind,type TurnStarter,type Verdict} from './attention-quieting.js';
 import {errorDeferral,requestDeferral,type DeferredSubject} from './attention-deferral.js';
 
 /** A linked host's agent read through this daemon's route: same capabilities as the primary
@@ -25,11 +27,14 @@ export function routedClientConfig(scopeId:string,transportFactory:ConstructorPa
  return {url:'ws://routed-host/ws',clientId:scopeId,transportFactory,capabilities:PASEO_CLIENT_CAPABILITIES,
   reconnect:{enabled:false},connectTimeoutMs:5000,logger:{debug(){},info(){},warn(){},error(){}}};
 }
-/** `deferUntil`: a live Bot's grace period (decision 0004); `deferralKey` names what it waits on. */
-export interface Attention{preview?:NotificationPreview;agentId:string;requestId?:string;requestBinding?:string;occurrence?:Occurrence;kind:'finished'|'question'|'permission'|'error';timestamp:number;deferUntil?:number;deferralKey?:string}
-type TerminalAttention={agentId:string;kind:'finished'|'error';timestamp:number;observedOrder:number};
-type TerminalRead={event:TerminalAttention;valid:boolean;next:TerminalAttention|null};
+/** `turnId`: the finished turn, which identifies its alert (decision 0006).
+ * `deferUntil`: a live Bot's grace period (decision 0004); `deferralKey` names what it waits on. */
+export interface Attention{preview?:NotificationPreview;agentId:string;requestId?:string;requestBinding?:string;occurrence?:Occurrence;kind:'finished'|'question'|'permission'|'error';timestamp:number;turnId?:string;deferUntil?:number;deferralKey?:string}
+type TimelineEntry=Awaited<ReturnType<DaemonClient['fetchAgentTimeline']>>['entries'][number];
+/** The exact read after the daemon's own event: one per conversation, with one latest follow-up. */
+type TerminalRead={timestamp:number;kind:string;next?:{timestamp:number;kind:string}};
 type RequestRead={agentId?:string;observedOrder:number;stale:Set<string>};
+const isUnreadError=(agent:AgentSnapshotPayload)=>agent.status==='error'&&!agent.activeTurn&&agent.requiresAttention===true&&agent.attentionReason==='error';
 export function projectTask(a:AgentSnapshotPayload){return {agentId:a.id,pendingRequests:a.pendingPermissions.map(request=>({requestId:request.id,request}))}}
 export class OfficialClient implements OfficialOperations{
  readonly sdk:DaemonClient;
@@ -40,7 +45,8 @@ export class OfficialClient implements OfficialOperations{
  private serverId='';
  private callbacks=new Set<(event:Attention)=>void>();
  private unlisten:(()=>void)|undefined;
- private terminalPublished=new Map<string,string>();
+ private finishedTurns:FinishedTurns<TimelineEntry>;
+ private errorsSeen=new Map<string,number>();
  private terminalReads=new Map<string,TerminalRead>();
  private previewLanes:Promise<void>[]=[Promise.resolve(),Promise.resolve()];
  private previewLane=0;
@@ -52,26 +58,36 @@ export class OfficialClient implements OfficialOperations{
  private requestVerdicts=new Map<string,Promise<Verdict>>();
  private closed=false;
  readonly transport:ReturnType<typeof paseoConnection>['transport'];
- constructor(readonly config:Config,private journal?:OperationJournal,onDisplayChange?:()=>void){
+ constructor(readonly config:Config,private journal?:OperationJournal,onDisplayChange?:()=>void,finishSettleMs=FINISH_SETTLE_MS){
  const connection=paseoConnection(config);
  this.transport=connection.transport;
  const session=openPaseo(connection,config.clientId,15000);
  this.sdk=session.sdk;
  this.connectSession=session.connect;
- this.liveDirectory=new LiveDirectory(this.sdk,onDisplayChange);}
+ this.liveDirectory=new LiveDirectory(this.sdk,onDisplayChange,(agentId,agent,previous)=>{
+  if(!agent){this.finishedTurns.forget(agentId);return}
+  const finish=finishedTurn(previous,agent);
+  this.observe(agent,previous);
+  if(finish)this.finishedTurns.ended(agent,finish);
+ });
+ const reads=this.agentReads();
+ this.finishedTurns=new FinishedTurns<TimelineEntry>({
+  read:(agentId,turns)=>this.readTimeline(agentId,turns),
+  live:agentId=>this.liveDirectory.agent(agentId),
+  fetch:reads.agent,
+  allowed:(agent,finish)=>this.finishAllowed(agent,finish),
+  alert:(agent,{turnId,finishedAt},entries)=>this.emit({agentId:agent.id,kind:'finished',timestamp:finishedAt,...(turnId?{turnId}:{}),
+   preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),'finished',undefined,entries)}),
+  changed:onDisplayChange,
+  journal,
+ },finishSettleMs);}
  async connect(onAuthenticated?:()=>void){await this.connectSession();const info=this.info();if(!info||info.features?.explicitEventSubscriptions!==true){await this.sdk.close();throw Error('EXPLICIT_SUBSCRIPTIONS_REQUIRED')}if(this.config.daemonServerId&&info.serverId!==this.config.daemonServerId){await this.sdk.close();throw Error('DAEMON_IDENTITY_CHANGED')}
  onAuthenticated?.();
  this.serverId=info.serverId;this.journal?.retireGeneration(info.serverId,this.generation);
  this.unlisten=this.sdk.subscribeRawMessages(message=>{
  if(message.type==='agent_attention_required'){const p=message.payload;if(p.reason!=='permission'){
- const event:TerminalAttention={agentId:p.agentId,kind:p.reason,timestamp:Date.parse(p.timestamp),observedOrder:++this.observationOrder};
- if(!Number.isSafeInteger(event.timestamp)||event.timestamp<0)return;
- const pending=this.terminalReads.get(p.agentId);
- if(pending){
- const latest=pending.next||pending.event;
- if(event.timestamp<latest.timestamp||event.timestamp===latest.timestamp&&event.kind===latest.kind)return;
- pending.next=event;
- }else this.readTerminal(event);
+ const timestamp=Date.parse(p.timestamp);
+ if(Number.isSafeInteger(timestamp)&&timestamp>=0)this.readTerminal(p.agentId,{timestamp,kind:p.reason});
  }else{
  // Recover pending question/permission prompts immediately when agent_attention_required
  // arrives without a preceding agent_permission_request.
@@ -97,7 +113,70 @@ export class OfficialClient implements OfficialOperations{
  }
  }
  setLiveActivityEnabled(enabled:boolean,enrich:boolean=enabled){this.liveDirectory.setEnabled(enabled,enrich)}
- liveActivitySnapshot(){const agents=this.liveDirectory.snapshot();return agents?{daemonServerId:this.serverId,hostName:this.info()?.hostname||hostname(),agents,workspaces:this.liveDirectory.workspaces(),requestWorkspace:(id:string)=>this.liveDirectory.requestWorkspace(id)}:null}
+ liveActivitySnapshot(){const agents=this.liveDirectory.snapshot();return agents?{daemonServerId:this.serverId,hostName:this.info()?.hostname||hostname(),agents:agents.map(agent=>{const state=this.finishedTurns.state(agent.id);return state==='quiet'?{...agent,quietFinish:true}:state==='settling'?{...agent,finishSettling:true}:agent}),workspaces:this.liveDirectory.workspaces(),requestWorkspace:(id:string)=>this.liveDirectory.requestWorkspace(id)}:null}
+ /** Every accepted view of a conversation passes through here, whichever source saw it. */
+ private observe(agent:AgentSnapshotPayload,previous?:AgentSnapshotPayload){
+  this.finishedTurns.observe(agent,previous);
+  this.observeError(agent);
+  // Without a previous view the poll checks what the directory may have missed.
+  if(previous&&previous.requiresAttention===agent.requiresAttention&&previous.lastUserMessageAt===agent.lastUserMessageAt)return;
+  const spokeAt=clock(agent.lastUserMessageAt);
+  if(ownerRead(agent,previous))this.journal?.syncAttention(agent.id,false,null);
+  else if(spokeAt!==null&&!this.finishedTurns.isQueuedMessage(agent))this.journal?.syncAttention(agent.id,true,spokeAt);
+ }
+ /** Paseo raises `updatedAt` with every change of a turn, so a late answer cannot pass for the current state. */
+ private newest(agent:AgentSnapshotPayload){
+  const live=this.liveDirectory.agent(agent.id);
+  return live&&Date.parse(live.updatedAt)>=Date.parse(agent.updatedAt)?live:agent;
+ }
+ /** The daemon's event says only that something ended. The directory usually told which turn already. */
+ private readTerminal(agentId:string,event:{timestamp:number;kind:string}){
+  const pending=this.terminalReads.get(agentId);
+  if(pending){
+   const latest=pending.next??pending;
+   if(event.timestamp>latest.timestamp||event.timestamp===latest.timestamp&&event.kind!==latest.kind)pending.next=event;
+   return;
+  }
+  const read:TerminalRead={...event};this.terminalReads.set(agentId,read);
+  const recoverLiveTurn=this.liveDirectory.captureTerminalRecovery(agentId);
+  void this.sdk.fetchAgent({agentId,timeout:15000}).catch(()=>null).then(value=>{
+   if(this.closed)return;
+   this.terminalReads.delete(agentId);
+   const agent=value?.agent,at=clock(agent?.attentionTimestamp);
+   // A later attention does not belong to this event.
+   if(agent?.id===agentId&&at!==null&&at<=event.timestamp){
+    // The event can overtake the directory update for the same finish.
+    const finish=finishedTurn(this.liveDirectory.agent(agentId),agent);
+    if(this.newest(agent)===agent){if(finish)this.finishedTurns.ended(agent,finish);else this.finishedTurns.unread(agent)}
+    this.observeError(agent);
+    if(isUnreadFinish(agent)||isUnreadError(agent))recoverLiveTurn?.(agent,isUnreadError(agent)?'error':'finished',at);
+   }
+   if(read.next)this.readTerminal(agentId,read.next);
+  });
+ }
+ /** An error alerts from the view that shows it: nothing it waits for could change it, and the next turn clears it. */
+ private observeError(agent:AgentSnapshotPayload){
+  const timestamp=clock(agent.attentionTimestamp);
+  if(timestamp===null||!isUnreadError(agent)||(clock(agent.lastUserMessageAt)??0)>timestamp
+   ||timestamp+LIMITS.snapshotMs<=Date.now()||this.errorsSeen.get(agent.id)===timestamp)return;
+  this.remember(this.errorsSeen,agent.id,timestamp);
+  const event:Attention={agentId:agent.id,kind:'error',timestamp,preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),'error')};
+  if(!quietCandidate(agent)){this.emit(event);return}
+  let current=true;
+  void this.verdict(agent,'error',view=>current=isUnreadError(view)&&clock(view.attentionTimestamp)===timestamp).then(verdict=>{
+   if(this.closed||!current)return;
+   const held=this.apply(event,verdict,errorDeferral(this.serverId,agent.id,timestamp));
+   if(held)this.emit(held);
+  });
+ }
+ /** Decisions 0004 and 0005 for a finished turn. A turn read that shows another state retires it. */
+ private async finishAllowed(agent:AgentSnapshotPayload,finish:Finish){
+  if(!quietCandidate(agent))return true;
+  let current=true;
+  const verdict=await classify(agent,'finished',{...this.agentReads(),turnStarter:target=>finish.byOwner?Promise.resolve({turnId:finish.turnId??'',by:'user' as const})
+   :this.readTurnStarter(target,view=>current=isUnreadFinish(view,finish.attentionAt))});
+  return current&&verdict.action==='deliver';
+ }
  info():ServerInfoStatusPayload|null{return this.sdk.getLastServerInfoMessage()}
  private emit(event:Attention){if(Number.isSafeInteger(event.timestamp)&&event.timestamp>=0)for(const cb of this.callbacks)cb(event)}
  /** Exact agent reads, here and through links; also used to re-check a deferral when it falls due. */
@@ -138,15 +217,23 @@ export class OfficialClient implements OfficialOperations{
   const turnId=agent.activeTurn?.turnId;
   const cached=turnId?this.turnStarters.get(agent.id+'\n'+turnId):undefined;
   if(cached)return cached;
-  const wholeTurn=(this.info()?.features as Record<string,unknown>|undefined)?.wholeTurnTimeline===true;
-  const timeline=await this.withPreviewSlot(()=>this.sdk.fetchAgentTimeline(agent.id,{direction:'tail',projection:'canonical',timeout:5000,
-   ...(wholeTurn?{wholeTurns:true,limit:1}:{limit:100})}));
+  const page=await this.readTimeline(agent.id,1);
   // The page must describe the same turn the alert came from.
-  if(timeline.agentId!==agent.id||!timeline.agent||!accept(timeline.agent)||timeline.staleCursor||timeline.gap)return null;
-  const starter=turnStarterFrom(timeline.entries,{turnId,wholeTurn,hasOlder:timeline.hasOlder===true});
+  if(!page?.agent||!accept(page.agent))return null;
+  const starter=turnStarterFrom(page.entries,{turnId,wholeTurn:page.wholeTurn,hasOlder:page.hasOlder});
   // Only the owner's claim is final: they can still steer a turn an agent started.
   if(starter?.by==='user')this.remember(this.turnStarters,agent.id+'\n'+starter.turnId,starter);
   return starter;
+ }
+ /** A bounded canonical tail in a preview slot; whole turns when asked for and the daemon pages by turn. */
+ private async readTimeline(agentId:string,turns?:number){
+  const wholeTurn=turns!==undefined&&(this.info()?.features as Record<string,unknown>|undefined)?.wholeTurnTimeline===true;
+  const timeline=await this.withPreviewSlot(()=>this.sdk.fetchAgentTimeline(agentId,{direction:'tail',projection:'canonical',timeout:5000,
+   ...(wholeTurn?{wholeTurns:true,limit:turns}:{limit:turns===undefined?30:100})}));
+  if(timeline.agentId!==agentId)return null;
+  // A page with a hole still shows the conversation, but proves nothing about its turns.
+  const whole=!timeline.staleCursor&&!timeline.gap;
+  return {agent:timeline.agent,entries:whole?timeline.entries:[],wholeTurn,hasOlder:!whole||timeline.hasOlder===true};
  }
  private remember<V>(map:Map<string,V>,key:string,value:V){
   if(map.size>=LIMITS.attention&&!map.has(key))map.delete(map.keys().next().value!);
@@ -188,63 +275,6 @@ export class OfficialClient implements OfficialOperations{
  const pending=this.previewLanes[lane].then(body);
  this.previewLanes[lane]=pending.then(()=>{},()=>{});return pending;
  }
- private readTerminal(event:TerminalAttention,initialAgent?:AgentSnapshotPayload){
- const recoverLiveTurn=this.liveDirectory.captureTerminalRecovery(event.agentId);
- const read:TerminalRead={event,valid:true,next:null};this.terminalReads.set(event.agentId,read);
- const complete=async(agent:AgentSnapshotPayload|null)=>{
- if(this.terminalReads.get(event.agentId)!==read)return;
- let entries:Awaited<ReturnType<DaemonClient['fetchAgentTimeline']>>['entries']=[];
- const canonical=agent?this.terminalTimestamp(agent,event):null;
- const published=canonical!==null&&this.terminalPublished.get(event.agentId)===event.kind+':'+canonical;
- if(!published&&read.valid&&!read.next&&agent&&canonical!==null&&event.kind==='finished'){
-  try{
-   const timeline=await this.withPreviewSlot(async()=>{
-    if(!read.valid||read.next||this.terminalReads.get(event.agentId)!==read||event.timestamp+LIMITS.snapshotMs<=Date.now())return null;
-    return this.sdk.fetchAgentTimeline(event.agentId,{direction:'tail',projection:'canonical',limit:30,timeout:5000});
-   });
-   if(!timeline||timeline.agentId!==event.agentId||this.terminalTimestamp(timeline.agent,event)!==canonical)read.valid=false;
-   else if(!timeline.staleCursor&&!timeline.gap)entries=timeline.entries;
-  }catch{ /* Title/host remain useful when an optional read fails; never delay beyond five seconds. */ }
- }
- // Decided while the read is fenced: a newer event or snapshot still retires it.
- let verdict:Verdict={action:'deliver'};
- if(!published&&read.valid&&!read.next&&agent&&canonical!==null&&quietCandidate(agent)&&this.terminalReads.get(event.agentId)===read){
-  verdict=await this.verdict(agent,event.kind,current=>{const same=this.terminalTimestamp(current,event)===canonical;if(!same)read.valid=false;return same});
- }
- if(this.terminalReads.get(event.agentId)!==read)return;
- this.terminalReads.delete(event.agentId);
- if(read.next){this.readTerminal(read.next);return}
- if(!read.valid||published)return;
- const timestamp=this.terminalTimestamp(agent,event);if(timestamp!==null&&agent){
-  if(this.terminalPublished.size>=LIMITS.attention&&!this.terminalPublished.has(event.agentId))this.terminalPublished.delete(this.terminalPublished.keys().next().value!);
-  this.terminalPublished.set(event.agentId,event.kind+':'+timestamp);
-  recoverLiveTurn?.(agent,event.kind,timestamp);
-  // Published even when dropped, so recovery never retries it.
-  const held=this.apply({agentId:event.agentId,kind:event.kind,timestamp,preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),event.kind,undefined,entries)},
-   verdict,errorDeferral(this.serverId,event.agentId,timestamp));
-  if(held)this.emit(held);
- }
- };
- // One bounded optional canonical tail, never an additional live subscription or write.
- if(initialAgent)void complete(initialAgent);
- else void this.sdk.fetchAgent({agentId:event.agentId,timeout:15000}).then(value=>complete(value?.agent||null)).catch(()=>complete(null));
- }
- private terminalTimestamp(agent:AgentSnapshotPayload|null,event:TerminalAttention){
- if(!agent||agent.id!==event.agentId||!agent.requiresAttention||agent.attentionReason!==event.kind||agent.activeTurn)return null;
- if(event.kind==='finished'?agent.status!=='idle'&&agent.status!=='closed':agent.status!=='error')return null;
- const timestamp=Date.parse(agent.attentionTimestamp||'');
- // Paseo sets attention before broadcasting; the raw clock is delivery time,
- // not identity. A later attention or user turn cannot belong to this event.
- if(!Number.isSafeInteger(timestamp)||timestamp<0||timestamp>event.timestamp||agent.lastUserMessageAt&&Date.parse(agent.lastUserMessageAt)>event.timestamp)return null;
- return timestamp;
- }
- private fenceTerminalRead(agentId:string,agent:AgentSnapshotPayload|null,observationOrder:number){
- const pending=this.terminalReads.get(agentId);if(!pending)return;
- // A request begun before an event cannot retire that newer event, even if
- // its older server snapshot arrives later. Keep the slot until it settles.
- if(observationOrder>=pending.event.observedOrder&&this.terminalTimestamp(agent,pending.event)===null)pending.valid=false;
- if(pending.next&&observationOrder>=pending.next.observedOrder&&this.terminalTimestamp(agent,pending.next)===null)pending.next=null;
- }
  onAttention(callback:(event:Attention)=>void){this.callbacks.add(callback);return ()=>{this.callbacks.delete(callback)}}
  requestContext(){return {serverId:this.serverId,generation:this.generation,journal:this.journal}}
  private beginRequestRead(agentId?:string):RequestRead{const read={agentId,observedOrder:++this.observationOrder,stale:new Set<string>()};this.requestReads.add(read);return read}
@@ -261,7 +291,7 @@ export class OfficialClient implements OfficialOperations{
   try{
    const value=await this.sdk.fetchAgent({agentId,timeout:15000});
    if(!this.acceptRequestRead(read,agentId))return null;
-   const agent=value?.agent||null;this.fenceTerminalRead(agentId,agent,read.observedOrder);this.journal?.syncRequests(this.serverId,agentId,this.generation,agent?.pendingPermissions||[]);
+   const agent=value?.agent||null;if(agent)this.observe(this.newest(agent));this.journal?.syncRequests(this.serverId,agentId,this.generation,agent?.pendingPermissions||[]);
    this.rememberRequests(agentId,agent);
    // Observation, journal synchronization and notification share one fence.
    observe?.(agent);return agent;
@@ -284,16 +314,10 @@ export class OfficialClient implements OfficialOperations{
  return timeline.entries.some(e=>e.item.type==='user_message'&&e.item.clientMessageId===evidence.messageId&&contentDigest(e.item.text)===evidence.textDigest)?'accepted':null;}
  async snapshot(){const info=this.info();if(!info)throw Error('OFFICIAL_IDENTITY_UNAVAILABLE');const read=this.beginRequestRead();try{const result=await this.sdk.fetchAgents({page:{limit:LIMITS.tasks},filter:{includeArchived:false,includeInternal:false},sort:[{key:'updated_at',direction:'desc'}],timeout:15000});
  const agents=result.entries.slice(0,LIMITS.tasks).map(entry=>entry.agent).filter(agent=>this.acceptRequestRead(read,agent.id));
- for(const a of agents){this.fenceTerminalRead(a.id,a,read.observedOrder);this.journal?.syncRequests(this.serverId,a.id,this.generation,a.pendingPermissions);this.rememberRequests(a.id,a);this.journal?.syncAttention(a.id,a.requiresAttention===true,a.attentionTimestamp?Date.parse(a.attentionTimestamp):null)}
- for(const a of agents){
-  for(const request of a.pendingPermissions)this.emitRequest(a.id,request);
-  if(a.attentionReason&&a.attentionReason!=='permission'&&a.attentionTimestamp&&!this.terminalReads.has(a.id)){
-   const event:TerminalAttention={agentId:a.id,kind:a.attentionReason,timestamp:Date.parse(a.attentionTimestamp),observedOrder:read.observedOrder};
-   // Recovery uses the same fenced preview read as live events, without blocking
-   // directory/control polling or reading expired history. At most two tails run.
-   if(this.terminalTimestamp(a,event)!==null&&event.timestamp+LIMITS.snapshotMs>Date.now()&&this.terminalPublished.get(a.id)!==event.kind+':'+event.timestamp)this.readTerminal(event,a);
-  }
- }
+ for(const a of agents){this.journal?.syncRequests(this.serverId,a.id,this.generation,a.pendingPermissions);this.rememberRequests(a.id,a);const current=this.newest(a);this.observe(current);
+  // The daemon's event is already being read for this conversation.
+  if(!this.terminalReads.has(a.id))this.finishedTurns.unread(current)}
+ for(const a of agents)for(const request of a.pendingPermissions)this.emitRequest(a.id,request);
  return {...this.notificationSnapshot(),hostName:(info.hostname||hostname()).slice(0,256),measuredAt:Date.now()};}finally{this.requestReads.delete(read)}}
- async close(){this.closed=true;this.liveDirectory.stop();this.callbacks.clear();this.terminalPublished.clear();this.previewAgents.clear();this.pendingTasks.clear();this.turnStarters.clear();this.requestVerdicts.clear();this.terminalReads.clear();this.requestReads.clear();this.unlisten?.();await this.subscription?.release().catch(()=>{});await this.sdk.close()}
+ async close(){this.closed=true;this.liveDirectory.stop();this.finishedTurns.stop();this.callbacks.clear();this.errorsSeen.clear();this.previewAgents.clear();this.pendingTasks.clear();this.turnStarters.clear();this.requestVerdicts.clear();this.terminalReads.clear();this.requestReads.clear();this.unlisten?.();await this.subscription?.release().catch(()=>{});await this.sdk.close()}
 }

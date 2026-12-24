@@ -17,7 +17,7 @@ function start(source:string):FixtureProcess{
 }
 async function dispose(child:ChildProcess,exit:Promise<number|null>){if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');await bounded(exit,'OWNED_FIXTURE_EXIT_TIMEOUT')}
 
-test('SQLite initialization failure releases live control ownership, closes its database and permits a repaired runtime to restart',{timeout:15000},async()=>{
+test('SQLite initialization failure releases live control ownership, closes its database and permits a repaired runtime to restart',{timeout:135000},async()=>{
  // These subprocesses deliberately use real SQLite/control handles: fake timers
  // cannot prove the event loop exits rather than retaining a live IPC server.
  const root=await mkdtemp(join(process.platform==='win32'?tmpdir():'/tmp','mri-')),dir=join(root,'c');const children:FixtureProcess[]=[];
@@ -27,12 +27,12 @@ test('SQLite initialization failure releases live control ownership, closes its 
   const runtime=new URL('../src/runtime.ts',import.meta.url).href,control=new URL('../src/control.ts',import.meta.url).href;
   const first=start(`import {runRuntime} from ${JSON.stringify(runtime)};import {requestControl} from ${JSON.stringify(control)};try{await runRuntime(${JSON.stringify(dir)});process.exitCode=2}catch{process.send?.({kind:'initialization-failed',runtime:await requestControl(${JSON.stringify(dir)},'status')});process.exitCode=1}finally{if(process.connected)process.disconnect()}`);children.push(first);
   const report=Promise.withResolvers<unknown>();first.child.on('message',report.resolve);
-  assert.deepEqual(await bounded(report.promise,'INITIALIZATION_REPORT_MISSING'),{kind:'initialization-failed',runtime:null});
+  assert.deepEqual(await bounded(report.promise,'INITIALIZATION_REPORT_MISSING',60000),{kind:'initialization-failed',runtime:null});
   assert.equal(await bounded(first.exit,'FAILED_RUNTIME_RETAINED_SERVER'),1);
   for(const name of ['runtime.lock','runtime.json',...(process.platform==='win32'?[]:['runtime.sock'])])await assert.rejects(lstat(join(dir,name)),{code:'ENOENT'});
   const repaired=openOwnedJournal(join(dir,'journal.sqlite'));try{repaired.exec('DROP TABLE occurrences')}finally{repaired.close()}
   const second=start(`import {runRuntime} from ${JSON.stringify(runtime)};await runRuntime(${JSON.stringify(dir)});if(process.connected)process.disconnect()`);children.push(second);
-  await bounded(second.ready,'REPAIRED_RUNTIME_COULD_NOT_ACQUIRE');assert.ok(await requestControl(dir,'status'));
+  await bounded(second.ready,'REPAIRED_RUNTIME_COULD_NOT_ACQUIRE',60000);assert.ok(await requestControl(dir,'status'));
   await requestControl(dir,'stop');assert.equal(await bounded(second.exit,'REPAIRED_RUNTIME_COULD_NOT_EXIT'),0);
  }finally{for(const {child,exit} of children)await dispose(child,exit);await rm(root,{recursive:true,force:true})}
 });

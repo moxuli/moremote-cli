@@ -104,7 +104,7 @@ test('concurrent ownership fails closed; graceful restart preserves pair and exa
  const foreign=new EnrollmentFiles({home:f.home,stateDirectory:join(f.home,'foreign-state'),daemonServerId:daemon});assert.throws(()=>foreign.open(),/FOREIGN_DISCOVERY_DIRECTORY/);
 });
 
-test('lost cloud creation acknowledgement and dead runtime restart reuse exact durable cloud bytes', {timeout:20000},async t=>{
+test('lost cloud creation acknowledgement and dead runtime restart reuse exact durable cloud bytes', {timeout:80000},async t=>{
  const f=await enrollmentFixture(t),config=await f.setup(),initial=f.consumer();await initial.cycle(config,daemon,f.cloud);initial.close();await f.put();f.dropCreate();
  const script=`import {loadConfig} from ${JSON.stringify(new URL('../src/config.ts',import.meta.url).href)};import {LocalEnrollment} from ${JSON.stringify(new URL('../src/local-enrollment.ts',import.meta.url).href)};import {CloudClient} from ${JSON.stringify(new URL('../src/cloud-client.ts',import.meta.url).href)};const config=await loadConfig(${JSON.stringify(f.state)});const realFetch=globalThis.fetch;const fetcher=(input,init)=>realFetch('http://127.0.0.1:${f.relayPort}'+new URL(String(input)).pathname,init);const consumer=new LocalEnrollment(${JSON.stringify(f.state)},{clock:()=>${f.now}});try{await consumer.cycle(config,${JSON.stringify(daemon)},pair=>new CloudClient(pair.apiOrigin,pair.pairId,pair.hostToken,false,fetcher));process.exit(2)}catch{process.exit(0)}`;
  const child=spawn(process.execPath,['--import','tsx','--input-type=module','-e',script],{cwd:new URL('..',import.meta.url),env:{...process.env,HOME:f.home,USERPROFILE:f.home},stdio:['ignore','pipe','pipe']});
@@ -177,7 +177,7 @@ test('request changes while cloud creation is in flight never publish an origina
  await assert.rejects(f.response(),{code:'ENOENT'});assert.equal(f.creates.size,1);assert.equal(config.pairs.length,1);
 });
 
-test('real runtime serial cycle enrolls before any workspace and cleans private response after activation', {timeout:20000},async t=>{
+test('real runtime serial cycle enrolls before any workspace and cleans private response after activation', {timeout:80000},async t=>{
  const f=await enrollmentFixture(t),config=await f.setup(),initial=f.consumer();await initial.cycle(config,daemon,f.cloud);initial.close();await f.put();f.allowClaim();
  const preload='data:text/javascript,'+encodeURIComponent(`const realFetch=globalThis.fetch;globalThis.fetch=(input,init)=>{const url=new URL(String(input));if(url.origin!==${JSON.stringify(origin)})throw Error('UNEXPECTED_TEST_ORIGIN');return realFetch('http://127.0.0.1:${f.relayPort}'+url.pathname,init)};`);
  const child=spawn(process.execPath,['--import','tsx','--import',preload,'src/cli.ts','run','--data-dir',f.state],{cwd:new URL('..',import.meta.url),env:{...process.env,HOME:f.home,USERPROFILE:f.home,PASEO_HOME:f.paseoHome,MOREMOTE_CLI_HOME:f.state,PASEO_PASSWORD:''},stdio:['ignore','pipe','pipe']});
@@ -185,7 +185,7 @@ test('real runtime serial cycle enrolls before any workspace and cleans private 
  const terminate=()=>{if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL')};
  t.signal.addEventListener('abort',terminate,{once:true});t.after(terminate);
  try{
- const deadline=Date.now()+15000;let active=false;
+ const deadline=Date.now()+60000;let active=false;
  while(Date.now()<deadline&&child.exitCode===null){active=(await loadConfig(f.state)).pairs[0]?.active===true;if(active)break;await sleep(25)}
  let diagnostic='';
  if(!active){

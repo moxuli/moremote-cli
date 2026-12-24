@@ -9,8 +9,8 @@ import {saveConfig,privateManagedDirectory} from '../src/config.ts';
 import {initialUpdateState,writeUpdateState,supervisorRunning} from '../src/update-state.ts';
 import {packageVersion} from '../src/updater.ts';
 import {requestControl} from '../src/control.ts';
-async function bounded<T>(promise:Promise<T>,label:string,ms=8000){const limit=Promise.withResolvers<never>();const timer=setTimeout(()=>limit.reject(Error(label)),ms);try{return await Promise.race([promise,limit.promise])}finally{clearTimeout(timer)}}
-async function until(predicate:()=>Promise<boolean>,label:string){const end=Date.now()+8000;while(Date.now()<end){if(await predicate())return;await sleep(20)}throw Error(label)}
+async function bounded<T>(promise:Promise<T>,label:string,ms=60000){const limit=Promise.withResolvers<never>();const timer=setTimeout(()=>limit.reject(Error(label)),ms);try{return await Promise.race([promise,limit.promise])}finally{clearTimeout(timer)}}
+async function until(predicate:()=>Promise<boolean>,label:string){const end=Date.now()+60000;while(Date.now()<end){if(await predicate())return;await sleep(20)}throw Error(label)}
 async function fixture(){
  const root=await mkdtemp(join(process.platform==='win32'?tmpdir():'/tmp','mfl-')),dir=join(root,'c'),version=await packageVersion();
  await saveConfig(dir,{version:1,clientId:'moremote-cli-frontend-test',paseoHome:join(root,'unused-official'),target:'tcp://127.0.0.1:1',allowLoopbackHttp:false,cloudEnabled:false,pairs:[]});
@@ -48,7 +48,7 @@ async function fixture(){
  return {dir,version,child,exit:done.promise,waitReady,waitStopped,close};
 }
 
-for(const signal of ['SIGTERM','SIGINT'] as const)test(`delegated foreground ${signal} reaches the actual supervisor and waits for runtime ownership release`,{timeout:15000,skip:process.platform==='win32'?'POSIX signal semantics; Windows exercises parent IPC below':false},async(context)=>{
+for(const signal of ['SIGTERM','SIGINT'] as const)test(`delegated foreground ${signal} reaches the actual supervisor and waits for runtime ownership release`,{timeout:75000,skip:process.platform==='win32'?'POSIX signal semantics; Windows exercises parent IPC below':false},async(context)=>{
  // Real subprocess signals/IPC and SQLite ownership cannot be proven with a
  // fake clock or a mock child that merely echoes forwarded messages.
  const f=await fixture();try{
@@ -59,7 +59,7 @@ for(const signal of ['SIGTERM','SIGINT'] as const)test(`delegated foreground ${s
  }finally{await f.close()}
 });
 
-test('loss of the wrapper parent IPC shuts down the delegated supervisor instead of orphaning command consumption',{timeout:15000},async(context)=>{
+test('loss of the wrapper parent IPC shuts down the delegated supervisor instead of orphaning command consumption',{timeout:75000},async(context)=>{
  const f=await fixture();try{
   await f.waitReady(context.signal);
   f.child.disconnect();assert.equal(await bounded(f.exit,'PARENT_DISCONNECT_ORPHANED_WRAPPER'),0);
@@ -67,7 +67,7 @@ test('loss of the wrapper parent IPC shuts down the delegated supervisor instead
  }finally{await f.close()}
 });
 
-test('abrupt wrapper death closes its child IPC and drains the actual selected runtime',{timeout:15000,skip:process.platform==='win32'?'POSIX dedicated-group cleanup for an intentionally killed wrapper':false},async(context)=>{
+test('abrupt wrapper death closes its child IPC and drains the actual selected runtime',{timeout:75000,skip:process.platform==='win32'?'POSIX dedicated-group cleanup for an intentionally killed wrapper':false},async(context)=>{
  const f=await fixture();try{
   await f.waitReady(context.signal);
   f.child.kill('SIGKILL');await bounded(f.exit,'WRAPPER_KILL_FAILED');

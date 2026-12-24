@@ -108,7 +108,7 @@ test('real SDK wire: hidden children and Bot-started completions stay silent, Bo
  ]);
  const dir=await mkdtemp(join(tmpdir(),'moremote-quiet-'));
  const server=await daemon(agents,timelines,{aliases,beforeTurnRead,gaps:new Set(['gap-error'])});
- const official=new OfficialClient(config(dir,server.port));
+ const official=new OfficialClient(config(dir,server.port),undefined,undefined,300);
  t.after(async()=>{await server.close();await official.sdk.close().catch(()=>{});await rm(dir,{recursive:true,force:true})});
  const alerts:Attention[]=[];official.onAttention(event=>alerts.push(event));
  const immediateFor=(id:string)=>alerts.filter(alert=>alert.agentId===id&&alert.deferUntil===undefined).length;

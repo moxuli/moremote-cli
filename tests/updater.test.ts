@@ -9,7 +9,7 @@ import {updatePackage,managedEntry} from '../src/service.ts';
 import {checkForUpdate,queueUpdate,setAutoUpdate} from '../src/updater.ts';
 import {CHECK_INTERVAL,initialUpdateState,readUpdateState,writeUpdateState,updateLock,requestSupervisorStop,supervisorRunning} from '../src/update-state.ts';
 import {runSupervisor} from '../src/supervisor.ts';
-async function until(predicate:()=>boolean|Promise<boolean>,message:string,ms=8000){const end=Date.now()+ms;while(Date.now()<end){if(await predicate())return;await sleep(20)}throw Error(message)}
+async function until(predicate:()=>boolean|Promise<boolean>,message:string,ms=60000){const end=Date.now()+ms;while(Date.now()<end){if(await predicate())return;await sleep(20)}throw Error(message)}
 async function fixture(){
  const root=await mkdtemp(join(tmpdir(),'moremote-update-')),dir=join(root,'state'),log=join(root,'runtime.jsonl'),npm=join(root,'npm-cli.js');
  await privateDirectory(dir);await privateManagedDirectory(join(dir,'managed'));await privateManagedDirectory(join(dir,'managed','versions'));
@@ -25,7 +25,8 @@ async function fixture(){
  async function close(){if(saved===undefined)delete process.env.npm_execpath;else process.env.npm_execpath=saved;await rm(root,{recursive:true,force:true})}
  return {root,dir,events,close};
 }
-const timing={pollMs:20,startupGraceMs:200,startupDeadlineMs:1500};
+// The deadline is the product default: a candidate that is only slow to start must not count as failed.
+const timing={pollMs:20,startupGraceMs:200,startupDeadlineMs:30000};
 
 test('writer contention cannot install or alter selection and failed/foreign installs preserve last known good',async()=>{
  const f=await fixture();try{
@@ -55,7 +56,7 @@ test('opt-out makes zero registry calls; errors are persisted once per six hours
  }finally{await f.close()}
 });
 
-test('real supervisor waits for delayed commit/exit before starting candidate and retains previous executable', {timeout:10000},async()=>{
+test('real supervisor waits for delayed commit/exit before starting candidate and retains previous executable', {timeout:70000},async()=>{
  const f=await fixture();let supervisor:Promise<number>|undefined;
  try{
   await queueUpdate(f.dir,'3.0.0');supervisor=runSupervisor(f.dir,timing);
@@ -68,7 +69,7 @@ test('real supervisor waits for delayed commit/exit before starting candidate an
  }finally{if(supervisor){requestSupervisorStop(f.dir);await supervisor}await f.close()}
 });
 
-test('failed candidate really restarts last good process; it is not retried automatically', {timeout:10000},async()=>{
+test('failed candidate really restarts last good process; it is not retried automatically', {timeout:70000},async()=>{
  const f=await fixture();let supervisor:Promise<number>|undefined;
  try{
   await queueUpdate(f.dir,'2.0.0');supervisor=runSupervisor(f.dir,timing);
@@ -82,7 +83,7 @@ test('failed candidate really restarts last good process; it is not retried auto
  }finally{if(supervisor){requestSupervisorStop(f.dir);await supervisor}await f.close()}
 });
 
-test('crash during activation recovers old selection without starting uncertain candidate', {timeout:10000},async()=>{
+test('crash during activation recovers old selection without starting uncertain candidate', {timeout:70000},async()=>{
  const f=await fixture();let supervisor:Promise<number>|undefined;
  try{
   await queueUpdate(f.dir,'3.0.0');const state=readUpdateState(f.dir)!;state.activating='3.0.0';writeUpdateState(f.dir,state);supervisor=runSupervisor(f.dir,timing);
@@ -106,7 +107,7 @@ test('Retry-After preserves one original next-check deadline across reconstructe
  }finally{await f.close()}
 });
 
-test('disable during metadata/staging wins over the writer and prevents candidate activation',{timeout:10000},async()=>{
+test('disable during metadata/staging wins over the writer and prevents candidate activation',{timeout:70000},async()=>{
  const f=await fixture();let supervisor:Promise<number>|undefined;
  try{
   const entered=Promise.withResolvers<void>(),response=Promise.withResolvers<Response>();
@@ -118,7 +119,7 @@ test('disable during metadata/staging wins over the writer and prevents candidat
  }finally{if(supervisor){requestSupervisorStop(f.dir);await supervisor}await f.close()}
 });
 
-test('disable during drain lets the write settle and resumes old version without starting candidate',{timeout:10000},async()=>{
+test('disable during drain lets the write settle and resumes old version without starting candidate',{timeout:70000},async()=>{
  const f=await fixture();let supervisor:Promise<number>|undefined;
  try{
   await queueUpdate(f.dir,'3.0.0');supervisor=runSupervisor(f.dir,timing);
@@ -129,7 +130,7 @@ test('disable during drain lets the write settle and resumes old version without
  }finally{if(supervisor){requestSupervisorStop(f.dir);await supervisor}await f.close()}
 });
 
-test('incompatible journal schema stays pending/manual and is never launched or allowed to drain old runtime',{timeout:10000},async()=>{
+test('incompatible journal schema stays pending/manual and is never launched or allowed to drain old runtime',{timeout:70000},async()=>{
  const f=await fixture();let supervisor:Promise<number>|undefined;
  try{
   await queueUpdate(f.dir,'6.0.0');assert.equal(readUpdateState(f.dir)?.manualRequired,'6.0.0');supervisor=runSupervisor(f.dir,timing);
@@ -142,7 +143,7 @@ test('readonly managed ownership fails explicitly rather than overwriting outsid
  const f=await fixture();const managed=join(f.dir,'managed');try{await chmod(managed,0o500);await assert.rejects(updatePackage(f.dir,'3.0.0'));}finally{await chmod(managed,0o700);await f.close()}
 });
 
-test('explicit stop during an update drain settles the write without launching candidate or respawning old runtime',{timeout:10000},async()=>{
+test('explicit stop during an update drain settles the write without launching candidate or respawning old runtime',{timeout:70000},async()=>{
  const f=await fixture();let supervisor:Promise<number>|undefined;
  try{
   await queueUpdate(f.dir,'3.0.0');supervisor=runSupervisor(f.dir,timing);

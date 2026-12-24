@@ -74,7 +74,7 @@ test('host-code displays one interoperable QR and link only on a terminal and ne
       '--import', 'tsx', ...(terminal ? ['--import', 'data:text/javascript,' + encodeURIComponent(tty)] : []),
       'src/cli.ts', ...(args[0] === 'doctor' ? args : ['host-code', ...args]),
     ], {
-      timeout: 15000,
+      timeout: 60000,
       env: { ...process.env, PATH: '', HOME: home, USERPROFILE: home, PASEO_PASSWORD: '', PASEO_HOME: home, MOREMOTE_CLI_HOME: join(home, 'missing') },
     });
     let output = '', errors = '';

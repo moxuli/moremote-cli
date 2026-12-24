@@ -17,7 +17,7 @@ import {enrollmentFixture,daemon,origin} from './enrollment-fixture.ts';
 
 const exec=promisify(execFile),repo=fileURLToPath(new URL('..',import.meta.url));
 const currentVersion=JSON.parse(await readFile(join(repo,'package.json'),'utf8')).version as string;
-const options={skip:process.platform==='win32'?'POSIX native-manager fixture; protocol/ownership coverage is portable':false,timeout:45000};
+const options={skip:process.platform==='win32'?'POSIX native-manager fixture; protocol/ownership coverage is portable':false,timeout:120000};
 
 for(const outcome of ['available','unavailable','missing-capability'])test('public 0.1.2 retained installation setup migration: '+outcome,options,async t=>{
  const f=await enrollmentFixture(t),tools=join(f.home,'tools'),registryRequests:string[]=[];await mkdir(tools,{mode:0o700});
@@ -80,7 +80,7 @@ for(const outcome of ['available','unavailable','missing-capability'])test('publ
   const entry=join(versions,currentVersion,'node_modules','@moxuli','moremote','bin','moremote-service.js'),definition=serviceDefinition(process.platform,f.home,process.execPath,entry,f.state,childEnvironment);
   const servicePath=process.platform==='linux'?join(childEnvironment.XDG_CONFIG_HOME,'systemd','user','moremote-cli.service'):definition.path;
   assert.equal(await readFile(servicePath,'utf8'),definition.content);
-  const downloads=registryRequests.length,retained=await exec(process.execPath,[join(oldRoot,'bin','moremote-cli.js'),'setup','--yes','--data-dir',f.state],{env:childEnvironment,timeout:15000});
+  const downloads=registryRequests.length,retained=await exec(process.execPath,[join(oldRoot,'bin','moremote-cli.js'),'setup','--yes','--data-dir',f.state],{env:childEnvironment,timeout:60000});
   assert.match(retained.stdout,/automatic enrollment.*enabled/);assert.equal(registryRequests.length,downloads);assert.equal(readUpdateState(f.state)?.active,currentVersion);assert.equal(readUpdateState(f.state)?.enabled,false);
  }else{
   assert.notEqual(code,0);assert.match(error,outcome==='unavailable'?/SETUP_CURRENT_PACKAGE_UNAVAILABLE/:/SETUP_CAPABILITY_REQUIRED/);assert.doesNotMatch(output,/enabled/);

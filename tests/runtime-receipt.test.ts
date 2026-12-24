@@ -21,7 +21,8 @@ const pairId='11111111-1111-4111-8111-111111111111',id='22222222-2222-4222-8222-
 // These subprocess consumers deliberately measure the platform's real 3s poll
 // cadence and bounded teardown. IPC advances only Date for 30s/day deadlines;
 // faking parent timers cannot drive the independent runtime process.
-async function until(predicate:()=>boolean|Promise<boolean>,message:string,ms=12000){const end=performance.now()+ms;while(performance.now()<end){if(await predicate())return;await sleep(30)}throw Error(message)}
+// Starting the process takes 0.4 s, but up to 17 s was measured on a loaded machine. These are hang limits, not expectations.
+async function until(predicate:()=>boolean|Promise<boolean>,message:string,ms=60000){const end=performance.now()+ms;while(performance.now()<end){if(await predicate())return;await sleep(30)}throw Error(message)}
 async function bounded<T>(promise:Promise<T>,ms:number,message:string){const deadline=Promise.withResolvers<never>();const timer=setTimeout(()=>deadline.reject(Error(message)),ms);timer.unref();try{return await Promise.race([promise,deadline.promise])}finally{clearTimeout(timer)}}
 async function body(req:IncomingMessage){let value='';for await(const chunk of req)value+=chunk;return value?JSON.parse(value):null}
 async function fixture(options:{locallyRetired?:boolean;withActivity?:boolean;registerLate?:boolean;loseDiscovery?:boolean;workspaceTitleHint?:boolean;rotateOnTerminal?:boolean;rejectAlertDuringRotation?:boolean;loseRunning?:boolean;pending?:boolean;receiptFailure?:boolean;receiptLosses?:number;stateLosses?:number;retired?:boolean;missing?:boolean;catalogSkew?:boolean;transient?:boolean;stallSnapshot?:boolean;snapshotDelayMs?:number;seedReceipt?:boolean;pause?:{path:'live-activity'|'state'|'receipt';status:429|503;seconds:number}}={}){
@@ -29,7 +30,7 @@ async function fixture(options:{locallyRetired?:boolean;withActivity?:boolean;re
  // Production socket placement/ownership checks remain unchanged.
  const root=await mkdtemp(join(process.platform==='win32'?tmpdir():'/tmp','mrr-')),dir=join(root,'c');
  const daemon=new WebSocketServer({host:'127.0.0.1',port:0});await once(daemon,'listening');const daemonAddress=daemon.address();assert.ok(daemonAddress&&typeof daemonAddress!=='string');
- const counts={controls:0,commands:0,live:0,pair:0,receipts:0,attention:0,snapshots:0,updates:0,mutations:0};const states:string[]=[];const requests:{path:string;method:string;at:number;body:unknown}[]=[];let pauseAt=0;let child:ChildProcess|undefined;let exited:Promise<unknown>|undefined;
+ const counts={controls:0,commands:0,live:0,pair:0,receipts:0,attention:0,ownFinish:0,snapshots:0,updates:0,mutations:0};const states:string[]=[];const requests:{path:string;method:string;at:number;body:unknown}[]=[];let pauseAt=0;let child:ChildProcess|undefined;let exited:Promise<unknown>|undefined;
  const syntheticAgent=AgentSnapshotPayloadSchema.parse({id:'a',provider:'claude',cwd:'/private/project',model:null,createdAt:'2026-01-01T00:00:00Z',updatedAt:'2026-01-01T00:00:00Z',lastUserMessageAt:null,status:options.pending===false?'idle':'running',capabilities:{supportsStreaming:true,supportsSessionPersistence:true,supportsDynamicModes:false,supportsMcpServers:false,supportsReasoningStream:false,supportsToolInvocations:true},currentModeId:null,availableModes:[],pendingPermissions:options.pending===false?[]:[{id:'pending-plan',provider:'claude',name:'Plan',kind:'plan',actions:[{id:'yes',label:'Implement',behavior:'allow'}],input:{plan:'Synthetic plan'}}],persistence:null,title:'Private task'});
  const subscriptionId='44444444-4444-4444-8444-444444444444',generation='55555555-5555-4555-8555-555555555555';
  const registrationId='66666666-6666-4666-8666-666666666666',createdAt=Date.now(),deadline=createdAt+600000;
@@ -39,6 +40,7 @@ async function fixture(options:{locallyRetired?:boolean;withActivity?:boolean;re
   displayKey:Buffer.alloc(32,9).toString('base64url'),createdAt,deadline,
   ...(options.workspaceTitleHint?{titleHints:[{agentId:syntheticAgent.id,workspaceId:'workspace',source:'workspace'}]}:{})}):undefined;
  const phases:string[]=[],runningBodies:unknown[]=[];let rotated=false;
+ const queuedAlerts=new Set(['33333333-3333-4333-8333-333333333333','88888888-8888-4888-8888-888888888888']);
  const relay=createServer(async(req,res)=>{const path=req.url||'';const value=await body(req);requests.push({path,method:req.method||'',at:performance.now(),body:value});res.setHeader('Content-Type','application/json');const fail=(code:string,http=409)=>{res.writeHead(http);res.end(JSON.stringify({ok:false,error:{code,message:'Synthetic fixture failure'}}))};
   if(options.pause&&!pauseAt&&path.endsWith('/'+options.pause.path)){pauseAt=performance.now();res.setHeader('Retry-After',String(options.pause.seconds));return fail('cost_guard_closed',options.pause.status)}
   const registered=options.withActivity&&(!options.registerLate||sequence>=2);
@@ -53,7 +55,8 @@ async function fixture(options:{locallyRetired?:boolean;withActivity?:boolean;re
    const rotate=options.rotateOnTerminal&&!rotated&&candidates.includes('finished');
    if(rotate)rotated=true;
    const acceptAttention=!rotate||!options.rejectAlertDuringRotation;
-   if(acceptAttention)counts.attention+=value.attention.length;
+   // The live conversation's own finish alerts too (decision 0006); the alerts these tests queue are counted apart.
+   if(acceptAttention)for(const {id} of value.attention as {id:string}[])if(queuedAlerts.has(id))counts.attention++;else counts.ownFinish++;
    if(value.activity){counts.updates++;if(!rotate)phases.push(...candidates)}
    return res.end(JSON.stringify({ok:true,attention:value.attention.map((notice:{id:string})=>({id:notice.id,accepted:acceptAttention})),
     ...(value.activity?{activity:rotate?{accepted:false,code:'live_activity_generation_changed'}:{accepted:true}}:{})}));
@@ -107,7 +110,7 @@ async function fixture(options:{locallyRetired?:boolean;withActivity?:boolean;re
  return {root,dir,counts,states,requests,phases,runningBodies,transition,queueCompletion,pausedAt:()=>pauseAt,now,start,stop,close,drain:()=>child!.send({kind:'moremote-drain'}),advance:(ms:number)=>child!.send({type:'advance',ms}),alive:()=>!!child&&child.exitCode===null&&child.signalCode===null};
 }
 
-test('actual runtime keeps notifications alive despite retained receipt and state publication failures',{timeout:20000},async()=>{
+test('actual runtime keeps notifications alive despite retained receipt and state publication failures',{timeout:80000},async()=>{
  const f=await fixture({receiptFailure:true,stateLosses:20,seedReceipt:true});
  try{
   f.start();await until(()=>f.states.length>=3,'STATE_RETRY_MISSING');
@@ -118,7 +121,7 @@ test('actual runtime keeps notifications alive despite retained receipt and stat
  }finally{await f.close()}
 });
 
-test('actual runtime retries exact hydration and stops cloud traffic across unchanged measurements',{timeout:20000},async()=>{
+test('actual runtime retries exact hydration and stops cloud traffic across unchanged measurements',{timeout:80000},async()=>{
  const f=await fixture({stateLosses:2,seedReceipt:true});try{
   f.start();await until(()=>f.states.length>=1,'INITIAL_STATE_MISSING');
   const first=JSON.parse(f.states[0]) as Envelope;const plain=await openEnvelope(Buffer.alloc(32,7),first);
@@ -132,7 +135,7 @@ test('actual runtime retries exact hydration and stops cloud traffic across unch
  }finally{await f.close()}
 });
 
-for(const missing of [false,true])test(`actual runtime fences ${missing?'missing':'relay-retired'} pairs without forging endpoint revocation`,{timeout:13000},async()=>{
+for(const missing of [false,true])test(`actual runtime fences ${missing?'missing':'relay-retired'} pairs without forging endpoint revocation`,{timeout:73000},async()=>{
  const f=await fixture({retired:!missing,missing,seedReceipt:true});try{
   f.start();await until(async()=>{const p=(await loadConfig(f.dir)).pairs[0];return !!p&&!p.active&&typeof p.relayRetiredAt==='number'},'RELAY_RETIREMENT_NOT_PERSISTED');
   const pair=(await loadConfig(f.dir)).pairs[0];assert.equal(pair.revokedAt,undefined);assert.equal(f.counts.mutations,0);
@@ -141,7 +144,7 @@ for(const missing of [false,true])test(`actual runtime fences ${missing?'missing
  }finally{await f.close()}
 });
 
-test('a missing relay route does not permanently retire an active pair',{timeout:12000},async()=>{
+test('a missing relay route does not permanently retire an active pair',{timeout:72000},async()=>{
  const f=await fixture({catalogSkew:true,seedReceipt:true});try{
   f.start();await until(()=>f.counts.pair===1,'PAIR_STATUS_NOT_CHECKED');
   await until(()=>f.states.length>=2,'STATE_RETRY_MISSING',6500);
@@ -151,7 +154,7 @@ test('a missing relay route does not permanently retire an active pair',{timeout
  }finally{await f.close()}
 });
 
-test('an unfinished local snapshot does not change pair authority and can be stopped',{timeout:12000},async()=>{
+test('an unfinished local snapshot does not change pair authority and can be stopped',{timeout:72000},async()=>{
  const f=await fixture({transient:true,stallSnapshot:true});try{
   f.start();await until(()=>f.counts.snapshots>0,'SDK_NOT_REACHED');const pair=(await loadConfig(f.dir)).pairs[0];
   assert.equal(pair.active,true);assert.equal(pair.revokedAt,undefined);assert.equal(pair.relayRetiredAt,undefined);
@@ -160,7 +163,7 @@ test('an unfinished local snapshot does not change pair authority and can be sto
 });
 
 for(const pause of [{path:'state',status:429},{path:'receipt',status:503},{path:'live-activity',status:429}] as const)
-test(`actual runtime honors ${pause.status} from ${pause.path} then resumes pending work only`,{timeout:20000},async()=>{
+test(`actual runtime honors ${pause.status} from ${pause.path} then resumes pending work only`,{timeout:80000},async()=>{
  const seconds=6,f=await fixture({pause:{...pause,seconds},withActivity:pause.path==='live-activity',seedReceipt:true});try{
   f.start();await until(()=>f.pausedAt()>0,'GUARD_RESPONSE_NOT_REACHED');
   const guarded=f.requests.at(-1)!,count=f.requests.length;
@@ -173,7 +176,7 @@ test(`actual runtime honors ${pause.status} from ${pause.path} then resumes pend
  }finally{await f.close()}
 });
 
-test('parent update drain completes in-flight publication without adding new acquisitions',{timeout:12000},async()=>{
+test('parent update drain completes in-flight publication without adding new acquisitions',{timeout:72000},async()=>{
  const f=await fixture({snapshotDelayMs:1500,seedReceipt:true});try{
   f.start();await until(()=>f.counts.snapshots>0,'IN_FLIGHT_CYCLE_NOT_REACHED');f.drain();
   await until(()=>!f.alive(),'DRAIN_NEVER_FINISHED');
@@ -184,7 +187,7 @@ test('parent update drain completes in-flight publication without adding new acq
  }finally{await f.close()}
 });
 
-test('durable attention is delivered without any recurring cloud request on a quiet host',{timeout:12000},async()=>{
+test('durable attention is delivered without any recurring cloud request on a quiet host',{timeout:72000},async()=>{
  const f=await fixture({pending:false,seedReceipt:true});try{
   f.start();await until(()=>f.counts.attention===1,'DURABLE_COMPLETION_NOT_PUBLISHED');
   const first=f.requests.length;await sleep(3400);
@@ -195,7 +198,7 @@ test('durable attention is delivered without any recurring cloud request on a qu
 });
 
 
-test('a live registration is used on real Paseo state transitions and stays quiet during streaming churn',{timeout:26000},async()=>{
+test('a live registration is used on real Paseo state transitions and stays quiet during streaming churn',{timeout:86000},async()=>{
  const f=await fixture({withActivity:true,workspaceTitleHint:true,pending:false,seedReceipt:true});
  try{
   f.start();await until(()=>f.counts.attention===1,'INITIAL_NOTIFICATION_MISSING');
@@ -222,7 +225,7 @@ test('a live registration is used on real Paseo state transitions and stays quie
  }finally{await f.close()}
 });
 
-test('the sole terminal event survives an activity registration rotation between lookup and publish',{timeout:24000},async()=>{
+test('the sole terminal event survives an activity registration rotation between lookup and publish',{timeout:84000},async()=>{
  const f=await fixture({withActivity:true,rotateOnTerminal:true,pending:false,seedReceipt:true});
  try{
   f.start();await until(()=>f.counts.attention===1,'INITIAL_NOTIFICATION_MISSING');
@@ -234,7 +237,7 @@ test('the sole terminal event survives an activity registration rotation between
  }finally{await f.close()}
 });
 
-test('a lost running acknowledgement does not consume the newer terminal observation',{timeout:24000},async()=>{
+test('a lost running acknowledgement does not consume the newer terminal observation',{timeout:84000},async()=>{
  const f=await fixture({withActivity:true,loseRunning:true,pending:false,seedReceipt:true});
  try{
   f.start();await until(()=>f.counts.attention===1,'INITIAL_NOTIFICATION_MISSING');
@@ -245,7 +248,7 @@ test('a lost running acknowledgement does not consume the newer terminal observa
  }finally{await f.close()}
 });
 
-test('a lost historical receipt is reconciled after relay retirement without acquiring commands',{timeout:15000},async()=>{
+test('a lost historical receipt is reconciled after relay retirement without acquiring commands',{timeout:75000},async()=>{
  const f=await fixture({retired:true,seedReceipt:true,receiptLosses:1});try{
   f.start();await until(async()=>!!(await loadConfig(f.dir)).pairs[0]?.relayRetiredAt,'RETIREMENT_NOT_OBSERVED');
   f.advance(61000);await until(()=>f.counts.receipts===2,'HISTORICAL_RECEIPT_NOT_RETRIED');
@@ -255,7 +258,7 @@ test('a lost historical receipt is reconciled after relay retirement without acq
  }finally{await f.close()}
 });
 
-test('a terminal receipt is recovered for a dispatch interrupted before local relay retirement',{timeout:12000},async()=>{
+test('a terminal receipt is recovered for a dispatch interrupted before local relay retirement',{timeout:72000},async()=>{
  const f=await fixture({locallyRetired:true,pending:false});try{
   f.start();await until(()=>f.counts.receipts===1,'DISPATCH_OUTCOME_NEVER_RECONCILED');
   assert.equal(f.counts.controls,0);assert.equal(f.counts.commands,0);assert.equal(f.counts.live,0);
@@ -265,7 +268,7 @@ test('a terminal receipt is recovered for a dispatch interrupted before local re
  }finally{await f.close()}
 });
 
-test('an independent alert rejection cannot hide a registration rotation in the terminal batch',{timeout:24000},async()=>{
+test('an independent alert rejection cannot hide a registration rotation in the terminal batch',{timeout:84000},async()=>{
  const f=await fixture({withActivity:true,rotateOnTerminal:true,rejectAlertDuringRotation:true,pending:false,seedReceipt:true});
  try{
   f.start();await until(()=>f.counts.attention===1,'INITIAL_NOTIFICATION_MISSING');
@@ -273,12 +276,12 @@ test('an independent alert rejection cannot hide a registration rotation in the 
   const before=f.counts.live;
   await f.queueCompletion();
   f.transition('idle');await until(()=>f.phases.includes('finished')&&f.counts.attention===2,'MIXED_ACK_LOST_TERMINAL_UPDATE');
-  assert.equal(f.counts.live,before+1);
+  assert.equal(f.counts.live,before+1);assert.ok(f.counts.ownFinish<=1);
   assert.equal(f.counts.controls,0);assert.equal(f.counts.commands,0);
  }finally{await f.close()}
 });
 
-test('inactive phone never receives blind live discovery on status changes',{timeout:18000},async()=>{
+test('inactive phone never receives blind live discovery on status changes',{timeout:78000},async()=>{
  const f=await fixture({pending:false,seedReceipt:true});
  try{
   f.start();await until(()=>f.counts.attention===1,'INITIAL_NOTIFICATION_MISSING');
@@ -288,7 +291,7 @@ test('inactive phone never receives blind live discovery on status changes',{tim
  }finally{await f.close()}
 });
 
-test('late registration survives a cached negative and a sole finish without an alert',{timeout:18000},async()=>{
+test('late registration survives a cached negative and a sole finish without an alert',{timeout:78000},async()=>{
  const f=await fixture({withActivity:true,registerLate:true,pending:false,seedReceipt:true});
  try{
   f.start();await until(()=>f.counts.attention===1,'INITIAL_NOTIFICATION_MISSING');
@@ -299,7 +302,7 @@ test('late registration survives a cached negative and a sole finish without an 
  }finally{await f.close()}
 });
 
-test('a delayed alert supplies the negative hint without a preceding pair GET',{timeout:16000},async()=>{
+test('a delayed alert supplies the negative hint without a preceding pair GET',{timeout:76000},async()=>{
  const f=await fixture({pending:false,seedReceipt:true});
  try{
   f.start();await until(()=>f.counts.attention===1,'INITIAL_NOTIFICATION_MISSING');
@@ -313,7 +316,7 @@ test('a delayed alert supplies the negative hint without a preceding pair GET',{
  }finally{await f.close()}
 });
 
-test('terminal list shrink and timestamp churn never bypass a fresh negative hint',{timeout:19000},async()=>{
+test('terminal list shrink and timestamp churn never bypass a fresh negative hint',{timeout:79000},async()=>{
  const f=await fixture({pending:false,seedReceipt:true});
  try{
   f.start();await until(()=>f.counts.attention===1,'INITIAL_NOTIFICATION_MISSING');
@@ -330,7 +333,7 @@ test('terminal list shrink and timestamp churn never bypass a fresh negative hin
  }finally{await f.close()}
 });
 
-test('a lost lookup after a late positive alert hint retries discovery without replaying the alert',{timeout:20000},async()=>{
+test('a lost lookup after a late positive alert hint retries discovery without replaying the alert',{timeout:80000},async()=>{
  const f=await fixture({pending:false,seedReceipt:true,withActivity:true,registerLate:true,loseDiscovery:true});
  try{
   f.start();await until(()=>f.counts.attention===1,'INITIAL_NOTIFICATION_MISSING');
@@ -339,7 +342,7 @@ test('a lost lookup after a late positive alert hint retries discovery without r
   await f.queueCompletion();
   await until(()=>f.counts.attention===2,'DELAYED_ALERT_NOT_SENT');
   await until(()=>f.phases.includes('finished'),'TERMINAL_DISCOVERY_NOT_RETRIED',7500);
-  assert.equal(f.counts.attention,2);
+  assert.equal(f.counts.attention,2);assert.ok(f.counts.ownFinish<=1);
   assert.equal(f.counts.live,2);
  }finally{await f.close()}
 });

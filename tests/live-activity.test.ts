@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { webcrypto } from 'node:crypto';
 import { OperationJournal } from '../src/journal.ts';
 import { sealEnvelope, decode, presenceTopic } from '../src/crypto.ts';
-import { LiveActivityPublisher, type LiveAgent } from '../src/live-activity.ts';
+import { LiveActivityPublisher, liveObservation, type LiveAgent } from '../src/live-activity.ts';
 
 const pair = { pairId: '11111111-1111-4111-8111-111111111111', rootKey: Buffer.alloc(32, 7).toString('base64url'), active: true,
   hostToken: 'synthetic', daemonServerId: 'synthetic-daemon' };
@@ -79,6 +79,35 @@ test('pending questions override running flags and retain the same turn on compl
       requiresAttention: true, attentionReason: 'finished', attentionTimestamp: new Date(1300).toISOString() }] }, 1400); assert.ok(finished);
     assert.equal(finished.candidates[0].phase, 'finished');
     assert.equal(finished.candidates[0].cycle, running.candidates[0].cycle);
+  });
+});
+
+test('a quiet finish shows as finished without an alert, and its release is a new publication', async () => {
+  await fixture(async publisher => {
+    const done = { ...agent, status: 'idle', activeTurn: null, requiresAttention: true, attentionReason: 'finished', attentionTimestamp: new Date(1050).toISOString() };
+    const snapshot = (quietFinish: boolean) => ({ daemonServerId: pair.daemonServerId, hostName: 'machine', agents: [{ ...done, quietFinish }] });
+    const info = await interest(), quiet = await publisher.prepare(pair, info, snapshot(true), 1100);
+    assert.equal(quiet?.candidates[0].phase, 'finished'); assert.equal(quiet?.candidates[0].eventId, undefined);
+    publisher.acknowledge(pair.pairId, registrationId, quiet!.sequence);
+    assert.notEqual(liveObservation(snapshot(true), 1100)?.key, liveObservation(snapshot(false), 1100)?.key);
+    assert.ok((await publisher.prepare(pair, info, snapshot(false), 1200))?.candidates[0].eventId);
+  });
+});
+
+test('a finish still being decided stays running, so its release is a transition the relay announces', async () => {
+  await fixture(async publisher => {
+    const info = await interest(), source = (value: LiveAgent) => ({ daemonServerId: pair.daemonServerId, hostName: 'machine', agents: [value] });
+    const done = { ...agent, status: 'idle', activeTurn: null, requiresAttention: true, attentionReason: 'finished', attentionTimestamp: new Date(1050).toISOString() };
+    const running = await publisher.prepare(pair, info, source(agent), 1040);
+    publisher.acknowledge(pair.pairId, registrationId, running!.sequence);
+    assert.equal(await publisher.prepare(pair, info, source({ ...done, finishSettling: true }), 1100), undefined, 'nothing to publish yet');
+    const finished = await publisher.prepare(pair, info, source(done), 1200);
+    assert.equal(finished?.candidates[0].phase, 'finished'); assert.ok(finished?.candidates[0].eventId);
+    assert.equal(finished?.candidates[0].cycle, running?.candidates[0].cycle);
+    publisher.acknowledge(pair.pairId, registrationId, finished!.sequence);
+    // After a silent finish the wait shows as running again, briefly.
+    const settling = await publisher.prepare(pair, info, source({ ...done, finishSettling: true }), 1300);
+    assert.equal(settling?.candidates[0].phase, 'running'); assert.equal(settling?.candidates[0].eventId, undefined);
   });
 });
 
