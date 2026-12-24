@@ -173,6 +173,16 @@ never queued. Deferred ones wait in the journal with a `notBefore` time measured
 from when the subject was first deferred, so restarts do not extend the wait. The
 wire format, relay and app are unchanged.
 
+## Finished turns
+
+A turn the owner spoke in alerts when it finishes. A turn the conversation started
+itself is silent while work is awaited, and the last one alerts once. A newer alert
+supersedes the conversation's older ones. The [self-started turn
+decision](../decisions/0006-self-started-turns.md) lists the facts and limits.
+
+The live directory reports a finish at once. The daemon's attention event and the
+30-second snapshot remain fallbacks, and all three yield one alert per turn.
+
 ## Action semantics for legacy deliveries
 
 A command targets one paired computer, one official conversation and, for a

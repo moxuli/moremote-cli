@@ -1,5 +1,9 @@
 # Project state
 
+Unreleased, 2026-12-25. [Self-started turns](decisions/0006-self-started-turns.md): the
+owner's finished turn alerts while work is awaited, a self-started one only when it is the
+last. `npm run check` passed: 427 tests, one Linux-only skip. No npm release.
+
 Unreleased. [Host connection codes](specs/01-architecture.md#host-connection-codes)
 combine the running daemon's relay with Tailscale and explicitly selected
 LAN routes. LAN codes require an accepted Bonjour hostname and an anonymous

@@ -39,6 +39,8 @@ export async function queueAttention(journal:OperationJournal,pair:Pair,event:At
  journal.queueAttention(pair.pairId,id,envelope.expiresAt,{id,kind:event.kind,topic,envelope,...(preview?{preview}:{})},payload,
   // An alert first seen when already old is released before its envelope expires.
   event.deferUntil!==undefined&&event.deferralKey?{notBefore:Math.min(event.deferUntil,envelope.expiresAt-DEFER_EXPIRY_MARGIN_MS),key:event.deferralKey}:undefined);
+ // Decision 0006: a newer alert of the same conversation replaces the older one, sent or not.
+ if(!event.requestId)journal.syncAttention(event.agentId,true,event.timestamp);
 }
 export async function boundAttention(journal:OperationJournal,pair:Pair,event:Attention,official:Pick<OfficialClient,'requestContext'|'generation'>){
  if(!event.requestId)return event;

@@ -20,6 +20,8 @@ export interface LiveAgent {
   internal?: boolean;
   labels?: Record<string, string>;
   archivedAt?: string | null;
+  /** A finish that raises no alert yet (decision 0006). */
+  quietFinish?: boolean;
 }
 export interface LiveSnapshot { daemonServerId: string; hostName: string; agents: LiveAgent[];workspaces?:LiveWorkspace[];requestWorkspace?:(id:string)=>void }
 export interface LiveInterest { registrationId: string; interest: Envelope }
@@ -72,7 +74,7 @@ export function liveObservation(snapshot:LiveSnapshot|null,now=Date.now()){
     daemonServerId:snapshot.daemonServerId,hostName:snapshot.hostName,
     workspaces:snapshot.workspaces?.filter(workspace=>relevant.some(agent=>agent.workspaceId===workspace.id)),
     agents:relevant.map(agent=>[agent.id,agent.title,agent.workspaceId,agent.lastUserMessageAt,agent.activeTurn?.turnId,
-      phaseFor(agent,now),agent.attentionTimestamp,agent.pendingPermissions.map(request=>[request.id,request.kind])])
+      phaseFor(agent,now),agent.attentionTimestamp,agent.pendingPermissions.map(request=>[request.id,request.kind]),agent.quietFinish===true])
       .sort((left,right)=>String(left[0]).localeCompare(String(right[0]))),
   })};
 }
@@ -133,7 +135,7 @@ export class LiveActivityPublisher {
       const isTerminal = phase === 'finished' || phase === 'error';
       const title = liveTitle(agent, titleHints, snapshot.agents, snapshot.workspaces ?? [], isTerminal) ?? '会话';
       const topic = await presenceTopic(decode(pair.rootKey, 32), pair.pairId, agent.id);
-      const eventId = ['waiting', 'finished', 'error'].includes(phase)
+      const eventId = ['waiting', 'finished', 'error'].includes(phase) && !(phase === 'finished' && agent.quietFinish)
         ? tag(key, [cycle, phase, phase === 'waiting' ? canonical(agent.pendingPermissions) : agent.attentionTimestamp ?? '']) : undefined;
       return { topic, cycle, phase, lastUserAt, ...(eventId ? { eventId } : {}),
         state: { version: 1, subscriptionId: interest.subscriptionId, daemonServerId: snapshot.daemonServerId,

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Notify when a reply to your own message finishes, even while sub-agents still run or another turn starts right after it. Such a finish could be missed before.
+- Stay silent for turns a conversation starts itself while it still waits for sub-agents, background commands or a heartbeat, then notify once when nothing is left.
+- Replace a conversation's older pending notification with the newer one.
+
 ## 0.1.24 — 2026-12-22
 
 - Notify for conversations in workspaces without a project. Paseo 0.22 hides them from clients that do not opt in; the companion now opts in and uses the official 0.22.2 client.

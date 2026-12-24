@@ -29,7 +29,7 @@ async function fixture(options:{locallyRetired?:boolean;withActivity?:boolean;re
  // Production socket placement/ownership checks remain unchanged.
  const root=await mkdtemp(join(process.platform==='win32'?tmpdir():'/tmp','mrr-')),dir=join(root,'c');
  const daemon=new WebSocketServer({host:'127.0.0.1',port:0});await once(daemon,'listening');const daemonAddress=daemon.address();assert.ok(daemonAddress&&typeof daemonAddress!=='string');
- const counts={controls:0,commands:0,live:0,pair:0,receipts:0,attention:0,snapshots:0,updates:0,mutations:0};const states:string[]=[];const requests:{path:string;method:string;at:number;body:unknown}[]=[];let pauseAt=0;let child:ChildProcess|undefined;let exited:Promise<unknown>|undefined;
+ const counts={controls:0,commands:0,live:0,pair:0,receipts:0,attention:0,ownFinish:0,snapshots:0,updates:0,mutations:0};const states:string[]=[];const requests:{path:string;method:string;at:number;body:unknown}[]=[];let pauseAt=0;let child:ChildProcess|undefined;let exited:Promise<unknown>|undefined;
  const syntheticAgent=AgentSnapshotPayloadSchema.parse({id:'a',provider:'claude',cwd:'/private/project',model:null,createdAt:'2026-01-01T00:00:00Z',updatedAt:'2026-01-01T00:00:00Z',lastUserMessageAt:null,status:options.pending===false?'idle':'running',capabilities:{supportsStreaming:true,supportsSessionPersistence:true,supportsDynamicModes:false,supportsMcpServers:false,supportsReasoningStream:false,supportsToolInvocations:true},currentModeId:null,availableModes:[],pendingPermissions:options.pending===false?[]:[{id:'pending-plan',provider:'claude',name:'Plan',kind:'plan',actions:[{id:'yes',label:'Implement',behavior:'allow'}],input:{plan:'Synthetic plan'}}],persistence:null,title:'Private task'});
  const subscriptionId='44444444-4444-4444-8444-444444444444',generation='55555555-5555-4555-8555-555555555555';
  const registrationId='66666666-6666-4666-8666-666666666666',createdAt=Date.now(),deadline=createdAt+600000;
@@ -39,6 +39,7 @@ async function fixture(options:{locallyRetired?:boolean;withActivity?:boolean;re
   displayKey:Buffer.alloc(32,9).toString('base64url'),createdAt,deadline,
   ...(options.workspaceTitleHint?{titleHints:[{agentId:syntheticAgent.id,workspaceId:'workspace',source:'workspace'}]}:{})}):undefined;
  const phases:string[]=[],runningBodies:unknown[]=[];let rotated=false;
+ const queuedAlerts=new Set(['33333333-3333-4333-8333-333333333333','88888888-8888-4888-8888-888888888888']);
  const relay=createServer(async(req,res)=>{const path=req.url||'';const value=await body(req);requests.push({path,method:req.method||'',at:performance.now(),body:value});res.setHeader('Content-Type','application/json');const fail=(code:string,http=409)=>{res.writeHead(http);res.end(JSON.stringify({ok:false,error:{code,message:'Synthetic fixture failure'}}))};
   if(options.pause&&!pauseAt&&path.endsWith('/'+options.pause.path)){pauseAt=performance.now();res.setHeader('Retry-After',String(options.pause.seconds));return fail('cost_guard_closed',options.pause.status)}
   const registered=options.withActivity&&(!options.registerLate||sequence>=2);
@@ -53,7 +54,8 @@ async function fixture(options:{locallyRetired?:boolean;withActivity?:boolean;re
    const rotate=options.rotateOnTerminal&&!rotated&&candidates.includes('finished');
    if(rotate)rotated=true;
    const acceptAttention=!rotate||!options.rejectAlertDuringRotation;
-   if(acceptAttention)counts.attention+=value.attention.length;
+   // The live conversation's own finish alerts too (decision 0006); the alerts these tests queue are counted apart.
+   if(acceptAttention)for(const {id} of value.attention as {id:string}[])if(queuedAlerts.has(id))counts.attention++;else counts.ownFinish++;
    if(value.activity){counts.updates++;if(!rotate)phases.push(...candidates)}
    return res.end(JSON.stringify({ok:true,attention:value.attention.map((notice:{id:string})=>({id:notice.id,accepted:acceptAttention})),
     ...(value.activity?{activity:rotate?{accepted:false,code:'live_activity_generation_changed'}:{accepted:true}}:{})}));
@@ -273,7 +275,7 @@ test('an independent alert rejection cannot hide a registration rotation in the 
   const before=f.counts.live;
   await f.queueCompletion();
   f.transition('idle');await until(()=>f.phases.includes('finished')&&f.counts.attention===2,'MIXED_ACK_LOST_TERMINAL_UPDATE');
-  assert.equal(f.counts.live,before+1);
+  assert.equal(f.counts.live,before+1);assert.ok(f.counts.ownFinish<=1);
   assert.equal(f.counts.controls,0);assert.equal(f.counts.commands,0);
  }finally{await f.close()}
 });
@@ -339,7 +341,7 @@ test('a lost lookup after a late positive alert hint retries discovery without r
   await f.queueCompletion();
   await until(()=>f.counts.attention===2,'DELAYED_ALERT_NOT_SENT');
   await until(()=>f.phases.includes('finished'),'TERMINAL_DISCOVERY_NOT_RETRIED',7500);
-  assert.equal(f.counts.attention,2);
+  assert.equal(f.counts.attention,2);assert.ok(f.counts.ownFinish<=1);
   assert.equal(f.counts.live,2);
  }finally{await f.close()}
 });

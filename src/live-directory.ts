@@ -11,6 +11,8 @@ interface ConfirmedTerminal extends TurnAnchor {
 }
 interface LiveRow {
   agent: AgentSnapshotPayload;
+  /** The last observation of a turn that ended before its result was published. */
+  ending?: AgentSnapshotPayload;
   terminal?: ConfirmedTerminal;
 }
 
@@ -23,7 +25,9 @@ export class LiveDirectory {
   private generation?: string;
   private head = -1;
   private workspaceDirectory:LiveWorkspaces;
-  constructor(private sdk: DaemonClient, private changed:()=>void=()=>{}) {this.workspaceDirectory=new LiveWorkspaces(sdk)}
+  /** `observed` receives every accepted update, with the last observation of the turn before it. */
+  constructor(private sdk: DaemonClient, private changed:()=>void=()=>{},
+    private observed:(previous:AgentSnapshotPayload|undefined,agent:AgentSnapshotPayload)=>void=()=>{}) {this.workspaceDirectory=new LiveWorkspaces(sdk)}
   setEnabled(enabled: boolean, enrich: boolean = enabled) {
     if (!enabled) { this.stop(); return; }
     if (this.owner) {this.workspaceDirectory.setEnabled(enrich);return; }
@@ -54,6 +58,8 @@ export class LiveDirectory {
         const row = this.rows.get(id), confirmed = row?.terminal;
         if (confirmed && precedesCompletion(agent, confirmed)) return;
         const previous = row?.agent;
+        const before = previous?.activeTurn ? previous : row?.ending ?? previous;
+        const ending = !agent.activeTurn && agent.status === 'running' && before?.activeTurn ? before : undefined;
         const terminalAt = terminalTime(agent);
         const completedTurn = terminalAt !== null && previous?.activeTurn && Date.parse(previous.updatedAt) <= Date.parse(agent.updatedAt)
           && afterTurnStart(previous, terminalAt);
@@ -69,8 +75,9 @@ export class LiveDirectory {
         if (row && sameTurn) {
           row.agent = agent;
           row.terminal = terminal;
+          row.ending = ending;
         } else {
-          this.rows.set(id, {agent, terminal});
+          this.rows.set(id, {agent, terminal, ending});
         }
         // Keep active and waiting targets before older idle history within the bounded directory.
         if (this.rows.size > 100) {
@@ -78,6 +85,7 @@ export class LiveDirectory {
             Number(active(b.agent))-Number(active(a.agent)) || b.agent.updatedAt.localeCompare(a.agent.updatedAt));
           this.rows = new Map(ranked.slice(0,100).map(row => [row.agent.id, row]));
         }
+        this.observed(before, agent);
         if(needsUpdate)this.changed();
       },
       error: () => { if (this.owner === owner) this.stop(); },
@@ -119,6 +127,7 @@ export class LiveDirectory {
       this.changed();
     };
   }
+  agent(agentId:string): AgentSnapshotPayload | undefined { return this.rows.get(agentId)?.agent; }
   snapshot(): AgentSnapshotPayload[] | null { return this.ready ? structuredClone([...this.rows.values()].map(row => row.agent)) : null; }
   workspaces(){return this.workspaceDirectory.snapshot()}
   requestWorkspace(id:string){this.workspaceDirectory.request(id)}

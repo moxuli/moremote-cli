@@ -47,6 +47,18 @@ export function quietCandidate(agent:AgentSnapshotPayload){
  return label(agent,PARENT)!==null||label(agent,SUPERVISOR)!==null;
 }
 
+/**
+ * Whose finishes the finish policy decides (decision 0006). A delegated conversation reports to
+ * the agent that created it, and every completion of a Bot's own conversation is a summary.
+ */
+export function followsFinishPolicy(agent:AgentSnapshotPayload){
+ return label(agent,PARENT)===null&&label(agent,BOT)===null;
+}
+/** A Bot follows it only for the turns its owner spoke in. */
+export function finishObservedFor(agent:AgentSnapshotPayload,byOwner:boolean|undefined){
+ return followsFinishPolicy(agent)||label(agent,PARENT)===null&&byOwner===true;
+}
+
 /** A Bot whose watcher still runs: labelled, not archived, not in error, its user spoke within its dormancy window. */
 export function isLiveBot(agent:AgentSnapshotPayload,now:number){
  if(!label(agent,BOT)||agent.archivedAt||agent.status==='error')return false;
