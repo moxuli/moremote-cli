@@ -23,7 +23,7 @@ export class OperationJournal{
  CREATE TABLE IF NOT EXISTS resolutions(occurrenceId TEXT PRIMARY KEY,response TEXT NOT NULL,at INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS live_publications(pairId TEXT PRIMARY KEY,deadline INTEGER NOT NULL,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS deferrals(key TEXT PRIMARY KEY,firstSeen INTEGER NOT NULL,subject TEXT NOT NULL,bot TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS held_finishes(agentId TEXT PRIMARY KEY,attentionAt INTEGER NOT NULL,at INTEGER NOT NULL);`);
+ CREATE TABLE IF NOT EXISTS held_finishes(agentId TEXT PRIMARY KEY,attentionAt INTEGER NOT NULL,turnId TEXT NOT NULL,at INTEGER NOT NULL);`);
  // Additive, so an older companion still reads this journal; it simply ignores the grace period.
  const columns=(this.db.prepare('PRAGMA table_info(attention)').all() as {name:string}[]).map(column=>column.name);
  if(!columns.includes('notBefore'))this.db.exec('ALTER TABLE attention ADD COLUMN notBefore INTEGER NOT NULL DEFAULT 0');
@@ -68,8 +68,9 @@ export class OperationJournal{
  alertedAfter(agentId:string,timestamp:number){return this.db.prepare('SELECT 1 FROM attention WHERE agentId=? AND requestId IS NULL AND deferral IS NULL AND expiresAt>? LIMIT 1').get(agentId,timestamp+LIMITS.snapshotMs)!==undefined}
  hasAttention(pairId:string,id:string){return this.db.prepare('SELECT 1 FROM attention WHERE pairId=? AND id=?').get(pairId,id)!==undefined}
  /** Decision 0006: a silent finish stays owed across reconnects and restarts. */
- holdFinish(agentId:string,attentionAt:number,now:number){this.db.prepare('INSERT OR REPLACE INTO held_finishes(agentId,attentionAt,at) VALUES(?,?,?)').run(agentId,attentionAt,now)}
- holdsFinish(agentId:string,attentionAt:number){return this.db.prepare('SELECT 1 FROM held_finishes WHERE agentId=? AND attentionAt=?').get(agentId,attentionAt)!==undefined}
+ holdFinish(agentId:string,attentionAt:number,turnId:string,now:number){this.db.prepare('INSERT OR REPLACE INTO held_finishes(agentId,attentionAt,turnId,at) VALUES(?,?,?,?)').run(agentId,attentionAt,turnId,now)}
+ /** The held turn behind this unread clock. */
+ heldTurn(agentId:string,attentionAt:number){return (this.db.prepare('SELECT turnId FROM held_finishes WHERE agentId=? AND attentionAt=?').get(agentId,attentionAt) as {turnId:string}|undefined)?.turnId}
  releaseFinish(agentId:string){this.db.prepare('DELETE FROM held_finishes WHERE agentId=?').run(agentId)}
  resolution(serverId:string,agentId:string,requestId:string,generation:string,response:unknown,now=Date.now()){const occurrence=this.currentOccurrence(serverId,agentId,requestId);if(occurrence?.generation===generation)this.db.prepare('INSERT OR IGNORE INTO resolutions VALUES(?,?,?)').run(occurrence.occurrenceId,createHash('sha256').update(canonical(response)).digest('hex'),now);this.retire(serverId,agentId,requestId)}
  resolutionFacts(serverId:string,agentId:string,requestId:string){return this.db.prepare('SELECT o.*,r.response FROM occurrences o JOIN resolutions r USING(occurrenceId) WHERE serverId=? AND agentId=? AND requestId=?').all(serverId,agentId,requestId) as unknown as (Occurrence&{response:string})[]}

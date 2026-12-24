@@ -51,10 +51,11 @@ test('self-started turns stay silent while something is awaited; the last one al
 });
 
 test('a background command that ends starts its turn first: the finish before it does not count as the last',async t=>{
- const h=await host(t),client=await h.open();
+ // Long enough that a busy machine does not outlast it between two steps.
+ const settle=2000,h=await host(t),client=await h.open(true,settle);
  h.daemon.selfTurn();h.daemon.finish(waiting);await sleep(100);
- h.daemon.change(idle);await sleep(SETTLE/3);
- h.daemon.selfTurn();await h.quiet(client);
+ h.daemon.change(idle);await sleep(100);
+ h.daemon.selfTurn();await sleep(settle*1.5);await h.quiet(client);
  assert.equal(h.alerts.length,0);
  h.daemon.finish(idle);await h.arrives(1);await h.quiet(client);
  assert.deepEqual(bodies(h.alerts),['reply of turn 2']);

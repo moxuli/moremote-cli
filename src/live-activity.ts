@@ -22,6 +22,8 @@ export interface LiveAgent {
   archivedAt?: string | null;
   /** A finish that raises no alert yet (decision 0006). */
   quietFinish?: boolean;
+  /** A finish that is still being decided. The relay announces a finish only straight after a running phase. */
+  finishSettling?: boolean;
 }
 export interface LiveSnapshot { daemonServerId: string; hostName: string; agents: LiveAgent[];workspaces?:LiveWorkspace[];requestWorkspace?:(id:string)=>void }
 export interface LiveInterest { registrationId: string; interest: Envelope }
@@ -182,6 +184,7 @@ function time(value: string | null | undefined) { const parsed = value ? Date.pa
 function tag(key: Uint8Array, value: unknown[]) { return createHmac('sha256', key).update(JSON.stringify(value)).digest('base64url'); }
 function phaseFor(agent: LiveAgent, now: number): Phase {
   if (agent.status === 'error') return 'error';
+  if (agent.finishSettling) return 'running';
   if (agent.status === 'closed') return 'finished';
   if (agent.pendingPermissions.length || agent.requiresAttention && agent.attentionReason === 'permission') return 'waiting';
   if (agent.activeTurn || ['running', 'initializing'].includes(agent.status)) return 'running';

@@ -5,6 +5,8 @@ import {ID,SETTLE,bodies,host,idle,pair,until,waiting} from './finish-fixture.ts
 import {LIMITS} from '../src/limits.ts';
 
 // Decision 0006 when answers, turns and connections overlap.
+/** A wait that a busy machine does not outlast between two steps. */
+const LONG=2000;
 const TIMELINE='fetch_agent_timeline_request',AGENT='fetch_agent_request',DIRECTORY='fetch_agents_request';
 
 for(const foreground of [false,true])test(`the owner's finish survives a self-started turn that finishes while it is read (${foreground?'mark cleared':'mark kept'})`,async t=>{
@@ -76,10 +78,10 @@ test('an error alerts while the previous finish is still being read, also when t
 });
 
 test('a finish found by the poll waits like any other: a turn that follows at once keeps it silent',async t=>{
- const h=await host(t),client=await h.open(false);
- h.daemon.selfTurn();h.daemon.finish(idle);await client.snapshot();await sleep(SETTLE/3);
+ const h=await host(t),client=await h.open(false,LONG);
+ h.daemon.selfTurn();h.daemon.finish(idle);await client.snapshot();await sleep(100);
  assert.equal(h.alerts.length,0,'not before the settle time');
- h.daemon.selfTurn();await client.snapshot();await sleep(SETTLE*3);
+ h.daemon.selfTurn();await client.snapshot();await sleep(LONG*1.5);
  assert.equal(h.alerts.length,0);
  h.daemon.finish(idle);await client.snapshot();await h.arrives(1);
  assert.deepEqual(bodies(h.alerts),['reply of turn 2']);
@@ -97,8 +99,8 @@ test('work that appears during the last read before a release stops it',async t=
 test('an archived or removed conversation keeps nothing held',async t=>{
  const h=await host(t),client=await h.open();
  h.daemon.selfTurn();h.daemon.finish(waiting);const at=Date.parse(h.daemon.current().attentionTimestamp!);
- await until(()=>h.journal.holdsFinish(ID,at),'NOT_HELD');
- h.daemon.remove();await until(()=>!h.journal.holdsFinish(ID,at),'HOLD_KEPT');
+ await until(()=>h.journal.heldTurn(ID,at)==='t1','NOT_HELD');
+ h.daemon.remove();await until(()=>!h.journal.heldTurn(ID,at),'HOLD_KEPT');
  await sleep(SETTLE*2);assert.equal(h.alerts.length,0);
  assert.equal(client.liveActivitySnapshot()?.agents.length,0);
 });

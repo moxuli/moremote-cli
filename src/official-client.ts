@@ -78,7 +78,8 @@ export class OfficialClient implements OfficialOperations{
   allowed:(agent,finish)=>this.finishAllowed(agent,finish),
   alert:(agent,{turnId,finishedAt},entries)=>this.emit({agentId:agent.id,kind:'finished',timestamp:finishedAt,...(turnId?{turnId}:{}),
    preview:buildNotificationPreview(agent,this.info()?.hostname||hostname(),'finished',undefined,entries)}),
-  holds:journal,
+  changed:onDisplayChange,
+  journal,
  },finishSettleMs);}
  async connect(onAuthenticated?:()=>void){await this.connectSession();const info=this.info();if(!info||info.features?.explicitEventSubscriptions!==true){await this.sdk.close();throw Error('EXPLICIT_SUBSCRIPTIONS_REQUIRED')}if(this.config.daemonServerId&&info.serverId!==this.config.daemonServerId){await this.sdk.close();throw Error('DAEMON_IDENTITY_CHANGED')}
  onAuthenticated?.();
@@ -112,7 +113,7 @@ export class OfficialClient implements OfficialOperations{
  }
  }
  setLiveActivityEnabled(enabled:boolean,enrich:boolean=enabled){this.liveDirectory.setEnabled(enabled,enrich)}
- liveActivitySnapshot(){const agents=this.liveDirectory.snapshot();return agents?{daemonServerId:this.serverId,hostName:this.info()?.hostname||hostname(),agents:agents.map(agent=>this.finishedTurns.isQuiet(agent.id)?{...agent,quietFinish:true}:agent),workspaces:this.liveDirectory.workspaces(),requestWorkspace:(id:string)=>this.liveDirectory.requestWorkspace(id)}:null}
+ liveActivitySnapshot(){const agents=this.liveDirectory.snapshot();return agents?{daemonServerId:this.serverId,hostName:this.info()?.hostname||hostname(),agents:agents.map(agent=>{const state=this.finishedTurns.state(agent.id);return state==='quiet'?{...agent,quietFinish:true}:state==='settling'?{...agent,finishSettling:true}:agent}),workspaces:this.liveDirectory.workspaces(),requestWorkspace:(id:string)=>this.liveDirectory.requestWorkspace(id)}:null}
  /** Every accepted view of a conversation passes through here, whichever source saw it. */
  private observe(agent:AgentSnapshotPayload,previous?:AgentSnapshotPayload){
   this.finishedTurns.observe(agent,previous);
@@ -121,7 +122,7 @@ export class OfficialClient implements OfficialOperations{
   if(previous&&previous.requiresAttention===agent.requiresAttention&&previous.lastUserMessageAt===agent.lastUserMessageAt)return;
   const spokeAt=clock(agent.lastUserMessageAt);
   if(ownerRead(agent,previous))this.journal?.syncAttention(agent.id,false,null);
-  else if(spokeAt!==null)this.journal?.syncAttention(agent.id,true,spokeAt);
+  else if(spokeAt!==null&&!this.finishedTurns.isQueuedMessage(agent))this.journal?.syncAttention(agent.id,true,spokeAt);
  }
  /** Paseo raises `updatedAt` with every change of a turn, so a late answer cannot pass for the current state. */
  private newest(agent:AgentSnapshotPayload){

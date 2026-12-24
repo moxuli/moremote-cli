@@ -7,6 +7,8 @@
 - Notify when a reply to your own message finishes, even while sub-agents still run or another turn starts right after it. Such a finish could be missed before.
 - Stay silent for turns a conversation starts itself while it still waits for sub-agents, background commands or a heartbeat, then notify once when nothing is left.
 - Replace a conversation's older pending notification with the newer one. A new turn no longer withdraws a reply's notification before it was sent; reading the conversation still does.
+- Notify when a reply to your message is directly followed by a queued message, and never for a notice or report without a reply.
+- Announce the last finish on the lock screen once it is certain that nothing else follows.
 - Notify of an error at once, even while the previous reply is still being read, and notify once per reply after a reconnect.
 
 ## 0.1.24 — 2026-12-22

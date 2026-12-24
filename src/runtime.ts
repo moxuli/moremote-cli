@@ -35,8 +35,10 @@ export async function queueAttention(journal:OperationJournal,pair:Pair,event:At
  // Keep the legacy source identity for callers without authoritative occurrences.
  const byTime=stableId([pair.pairId,event.agentId,event.kind,event.requestId||'',event.sourceFingerprint||'',event.requestId&&!event.sourceFingerprint?null:event.timestamp]);
  const id=event.turnId?stableId([pair.pairId,event.agentId,event.kind,'turn',event.turnId]):event.requestId&&event.occurrence?stableId([pair.pairId,event.agentId,event.kind,event.requestId,'occurrence',event.occurrence.occurrenceId]):byTime;
- // A finish is one alert per turn. Before 0.1.25, or without a turn in evidence, its time identified it.
- if(!event.requestId&&([id,byTime].some(known=>journal.hasAttention(pair.pairId,known))||journal.alertedAfter(event.agentId,event.timestamp)))return;
+ // A finish is one alert per turn. Before 0.1.25 its time identified it. Without a turn in evidence
+ // it still does, so an alert of the same time covers it whatever identified that one.
+ if(!event.requestId&&([id,byTime].some(known=>journal.hasAttention(pair.pairId,known))
+  ||journal.alertedAfter(event.agentId,event.turnId||event.kind!=='finished'?event.timestamp:event.timestamp-1)))return;
  const issuedAt=event.timestamp;const envelope=await sealEnvelope(decode(pair.rootKey,32),{version:1,pairId:pair.pairId,id,channel:'attention',issuedAt,expiresAt:issuedAt+LIMITS.snapshotMs},payload);
  const preview=includePreview&&event.preview?await encryptNotificationPreview(pair,envelope,{agentId:event.agentId,kind:event.kind,timestamp:event.timestamp},event.preview):undefined;
  const topic=await presenceTopic(decode(pair.rootKey,32),pair.pairId,event.agentId);if(event.occurrence&&!journal.isCurrent(event.occurrence))return;

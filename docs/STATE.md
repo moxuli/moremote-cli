@@ -3,9 +3,9 @@
 Unreleased, 2026-12-25. [Self-started turns](decisions/0006-self-started-turns.md): the
 owner's finished turn alerts while work is awaited, a self-started one only when it is the
 last. After review, one record per finished turn decides instead of shared state per
-conversation; a silent finish survives reconnects. The 13 race tests fail on a03263c and
-passed 30 of 30 repeats. `npm run check`: 441 tests, 440 passed, one Linux-only skip. No npm
-release.
+conversation; a silent finish survives reconnects. A second review added turns nobody
+spoke in, finishes followed by a queued message, one alert across reconnects without a timeline
+and the lock screen's final announcement. No npm release.
 
 Unreleased. [Host connection codes](specs/01-architecture.md#host-connection-codes)
 combine the running daemon's relay with Tailscale and explicitly selected

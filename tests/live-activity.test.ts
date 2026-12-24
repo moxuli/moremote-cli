@@ -94,6 +94,23 @@ test('a quiet finish shows as finished without an alert, and its release is a ne
   });
 });
 
+test('a finish still being decided stays running, so its release is a transition the relay announces', async () => {
+  await fixture(async publisher => {
+    const info = await interest(), source = (value: LiveAgent) => ({ daemonServerId: pair.daemonServerId, hostName: 'machine', agents: [value] });
+    const done = { ...agent, status: 'idle', activeTurn: null, requiresAttention: true, attentionReason: 'finished', attentionTimestamp: new Date(1050).toISOString() };
+    const running = await publisher.prepare(pair, info, source(agent), 1040);
+    publisher.acknowledge(pair.pairId, registrationId, running!.sequence);
+    assert.equal(await publisher.prepare(pair, info, source({ ...done, finishSettling: true }), 1100), undefined, 'nothing to publish yet');
+    const finished = await publisher.prepare(pair, info, source(done), 1200);
+    assert.equal(finished?.candidates[0].phase, 'finished'); assert.ok(finished?.candidates[0].eventId);
+    assert.equal(finished?.candidates[0].cycle, running?.candidates[0].cycle);
+    publisher.acknowledge(pair.pairId, registrationId, finished!.sequence);
+    // After a silent finish the wait shows as running again, briefly.
+    const settling = await publisher.prepare(pair, info, source({ ...done, finishSettling: true }), 1300);
+    assert.equal(settling?.candidates[0].phase, 'running'); assert.equal(settling?.candidates[0].eventId, undefined);
+  });
+});
+
 test('wrong daemon, expired interest and revoked pairing cannot produce activity updates', async () => {
   await fixture(async publisher => {
     const info = await interest(), snapshot = { daemonServerId: 'different', hostName: 'machine', agents: [agent] };

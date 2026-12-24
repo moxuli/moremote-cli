@@ -19,7 +19,7 @@ const project={projectKey:'project',projectName:'Synthetic project',checkout:{cw
 export const waiting={waitingOn:1,backgroundWork:{count:1,runningCount:1}},idle={waitingOn:0,backgroundWork:{count:0,runningCount:0,heartbeatCount:0}};
 export const heartbeat={waitingOn:0,backgroundWork:{count:1,runningCount:0,heartbeatCount:1}};
 
-export async function until(done:()=>boolean,message:string){for(let i=0;i<200;i++){if(done())return;await sleep(25)}throw Error(message)}
+export async function until(done:()=>boolean,message:string){for(let i=0;i<800;i++){if(done())return;await sleep(25)}throw Error(message)}
 
 export async function host(t:TestContext,fields:Record<string,unknown>={}){
  const start=Date.now()-3600_000;
@@ -50,16 +50,20 @@ export async function host(t:TestContext,fields:Record<string,unknown>={}){
   else if(m?.type==='session.events.set_subscription.request')reply({type:'session.events.set_subscription.response',payload:{requestId:m.requestId,subscriptionId:'events'}});
   else if(m?.type==='fetch_agents_request')reply({type:'fetch_agents_response',payload:{requestId:m.requestId,...(m.subscribe?{subscriptionId:'agents'}:{}),entries:[{agent,project}],pageInfo:{nextCursor:null,prevCursor:null,hasMore:false}}});
   else if(m?.type==='fetch_agent_request')reply({type:'fetch_agent_response',payload:{requestId:m.requestId,agent,project:null,error:null}});
-  else if(m?.type==='fetch_agent_timeline_request')reply({type:'fetch_agent_timeline_response',payload:{requestId:m.requestId,agentId:ID,agent,direction:'tail',projection:'canonical',epoch:'e',reset:false,staleCursor:false,gap:false,
-   window:{minSeq:1,maxSeq:entries.length,nextSeq:entries.length+1},startCursor:null,endCursor:null,hasOlder:false,hasNewer:false,entries,error:null}});
+  else if(m?.type==='fetch_agent_timeline_request')reply({type:'fetch_agent_timeline_response',payload:{requestId:m.requestId,agentId:ID,agent,direction:'tail',projection:'canonical',epoch:'e',reset:false,staleCursor:false,gap:mode.timeline==='gap',
+   window:{minSeq:1,maxSeq:entries.length,nextSeq:entries.length+1},startCursor:null,endCursor:null,hasOlder:false,hasNewer:false,entries,error:mode.timeline==='fail'?'synthetic failure':null}});
   else if(m?.type==='subscription.release.request')reply({type:'subscription.release.response',payload:{requestId:m.requestId,subscriptionId:m.subscriptionId}});
  }));
  const push=(changes:Record<string,unknown>)=>{agent=AgentSnapshotPayloadSchema.parse({...agent,updatedAt:now(),...changes});
   send({type:'agent_update',payload:{kind:'upsert',agent,subscriptionId:'agents',seq:++sequence}})};
- const row=(item:Record<string,unknown>)=>{const seq=entries.length+1;
-  entries.push(AgentTimelineEntryPayloadSchema.parse({provider:'claude',turnId:'t'+turns,item,timestamp:now(),seqStart:seq,seqEnd:seq,sourceSeqRanges:[{startSeq:seq,endSeq:seq}],collapsed:[]}))};
+ const row=(item:Record<string,unknown>,fields:Record<string,unknown>={})=>{const seq=entries.length+1;
+  entries.push(AgentTimelineEntryPayloadSchema.parse({provider:'claude',turnId:'t'+turns,...fields,item,timestamp:now(),seqStart:seq,seqEnd:seq,sourceSeqRanges:[{startSeq:seq,endSeq:seq}],collapsed:[]}))};
  const clear={requiresAttention:false,attentionReason:null,attentionTimestamp:null};
  const begin=(changes:Record<string,unknown>={})=>{turns++;push({status:'running',activeTurn:{turnId:'t'+turns,startedAt:now()},...changes})};
+ /** A completed turn's last reply carries its metrics; a stopped one has none. */
+ const reply=(completed=true)=>row({type:'assistant_message',text:'reply of turn '+turns},completed?{turnMetrics:[{id:'model',label:'Model',value:'synthetic'}]}:{});
+ /** What the timeline read answers from now on. */
+ const mode:{timeline:'ok'|'gap'|'fail'}={timeline:'ok'};
  const daemon={
   /** The owner's message starts a turn and clears the unread mark. */
   ownerTurn(clocked=true){begin(clear);row({type:'user_message',text:'synthetic'});if(clocked)push({lastUserMessageAt:now()})},
@@ -68,8 +72,8 @@ export async function host(t:TestContext,fields:Record<string,unknown>={}){
   /** A heartbeat, background command or sub-agent notice starts a turn. A foreground notice clears the unread mark. */
   selfTurn(foreground=false){begin(foreground?clear:{});
    row({type:'tool_call',name:'heartbeat',callId:'paseo-system:'+turns,status:'completed',detail:{type:'unknown',input:null,output:null},error:null})},
-  finish(changes:Record<string,unknown>={},order:'directory'|'event'|'silent'='silent'){
-   row({type:'assistant_message',text:'reply of turn '+turns});
+  finish(changes:Record<string,unknown>={},order:'directory'|'event'|'silent'='silent',wordless=false){
+   if(!wordless)reply();
    const attention=agent.requiresAttention?{}:{requiresAttention:true,attentionReason:'finished',attentionTimestamp:now()};
    const event=()=>send({type:'agent_attention_required',payload:{subscriptionId:'events',agentId:ID,reason:'finished',timestamp:now(),shouldNotify:false}});
    if(order==='event'){agent=AgentSnapshotPayloadSchema.parse({...agent,updatedAt:now(),status:'idle',activeTurn:null,...attention,...changes});event()}
@@ -81,6 +85,15 @@ export async function host(t:TestContext,fields:Record<string,unknown>={}){
   ask(){const request={id:'request',provider:'claude',name:'AskUserQuestion',kind:'question',input:{questions:[{question:'Which color?',options:[{label:'Red'}]}]}};
    push({pendingPermissions:[request]});send({type:'agent_permission_request',payload:{subscriptionId:'events',agentId:ID,request}})},
   read(){push(clear)},
+  /** A message is queued: its turn follows at once, and Paseo marks no finish for the one before. */
+  followedBy(sender:'owner'|'agent',completed=true){reply(completed);if(sender==='owner')daemon.ownerTurn();else daemon.selfTurn(true)},
+  /** Written between turns: Paseo gives the row a turn of its own and moves updatedAt. */
+  notice(kind:'notification'|'task'|'compaction'|'untagged'='notification'){
+   row(kind==='notification'?{type:'notification',level:'info',message:'synthetic notice'}
+    :kind==='compaction'?{type:'compaction',status:'completed',trigger:'auto'}
+    :kind==='untagged'?{type:'assistant_message',text:'synthetic row outside any turn'}
+    :{type:'tool_call',name:'task_notification',callId:'task_notification_'+entries.length,status:'completed',detail:{type:'plain_text',text:'synthetic report'},error:null},
+    {turnId:kind==='untagged'?undefined:'alone-'+entries.length});push({})},
   /** Paseo sends its event again, as a reconnected client may see it. */
   repeatEvent(){send({type:'agent_attention_required',payload:{subscriptionId:'events',agentId:ID,reason:'finished',timestamp:now(),shouldNotify:false}})},
   remove(){send({type:'agent_update',payload:{kind:'remove',agentId:ID,subscriptionId:'agents',seq:++sequence}})},
@@ -89,17 +102,19 @@ export async function host(t:TestContext,fields:Record<string,unknown>={}){
  };
  const dir=await mkdtemp(join(tmpdir(),'moremote-finish-')),journal=new OperationJournal(join(dir,'journal.sqlite'));
  const alerts:Attention[]=[];
- const connect=async(live=true)=>{
-  const client=new OfficialClient({version:1,clientId:'moremote-cli-finish-test',target:'tcp://127.0.0.1:'+address.port+'?password=synthetic',paseoHome:dir,allowLoopbackHttp:true,cloudEnabled:false,pairs:[]},journal,undefined,SETTLE);
-  client.onAttention(event=>{alerts.push(event);void queueAttention(journal,pair,event)});
+ // As in the companion's loop, one alert is stored after another; `alerts` lists the stored ones.
+ let stored=Promise.resolve();
+ const connect=async(live:boolean,settle:number)=>{
+  const client=new OfficialClient({version:1,clientId:'moremote-cli-finish-test',target:'tcp://127.0.0.1:'+address.port+'?password=synthetic',paseoHome:dir,allowLoopbackHttp:true,cloudEnabled:false,pairs:[]},journal,undefined,settle);
+  client.onAttention(event=>{stored=stored.then(async()=>{await queueAttention(journal,pair,event);alerts.push(event)})});
   await client.connect();
   if(live){client.setLiveActivityEnabled(true,false);await until(()=>client.liveActivitySnapshot()!==null,'DIRECTORY_NOT_READY')}
   return client;
  };
  const clients:OfficialClient[]=[];
- t.after(async()=>{for(const client of clients)await client.close().catch(()=>{});journal.close();for(const socket of server.clients)socket.terminate();await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true})});
- const open=async(live=true)=>{const client=await connect(live);clients.push(client);return client};
- return {daemon,open,hold,alerts,journal,queued:()=>journal.attention(pair.pairId,Date.now()).length,
+ t.after(async()=>{for(const client of clients)await client.close().catch(()=>{});await stored;journal.close();for(const socket of server.clients)socket.terminate();await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true})});
+ const open=async(live=true,settle=SETTLE)=>{const client=await connect(live,settle);clients.push(client);return client};
+ return {daemon,mode,open,hold,alerts,journal,queued:()=>journal.attention(pair.pairId,Date.now()).length,
   /** The undelivered alerts, by the time their envelope carries. */
   queue:()=>journal.attention(pair.pairId,Date.now()).map(row=>({...alerts.find(alert=>alert.timestamp===row.body.envelope.issuedAt)!,id:row.id})),
   /** Long enough for every read and the settle time, with a directory poll in between. */

@@ -28,6 +28,13 @@ would be noise while the conversation waits.
    event and the poll only report what they saw. `FinishedTurns` keeps one record per turn, so
    turns never share an owner, a read or a wait, and every path passes the same five seconds.
    Errors and requests do not go through it and never wait for it.
+7. **A turn nobody spoke in is no finish.** Paseo gives a notice or a task report written between
+   turns a turn id of its own. A self-started turn without a word from the assistant never
+   alerts; the silent finish before it, if any, is still the last one.
+8. **The lock screen shows a finish as running until it is decided.** The relay announces a finish
+   only when it directly follows a running phase, so the alert and its phase go out together. A
+   finish that stays silent shows as finished without an alert, and as running again for the last
+   five seconds before its release.
 
 Delegated conversations stay silent (0005). A Bot's own completions all alert (0004).
 
@@ -35,12 +42,15 @@ Delegated conversations stay silent (0005). A Bot's own completions all alert (0
 
 - Owner's turn: `lastUserMessageAt` at or after `activeTurn.startedAt`, or a user message among
   the turn's timeline entries. Never message text.
+- Completed: `turnMetrics` on the last reply of a turn. When a message is queued, Paseo starts
+  its turn without marking a finish or going idle. The change of `activeTurn` then ends the
+  owner's turn, and this stamp tells a completed turn from a stopped one.
 - Awaited: `waitingOn` (or `backgroundWork.runningCount`), `backgroundWork.heartbeatCount`,
   `nextTurnPending` and pending requests. A heartbeat's last run is known when Paseo ends the
   schedule and the count drops.
 - A finish while an earlier one is unread keeps the earlier `attentionTimestamp`. The turn's id
-  identifies the alert instead, also after a reconnect; the clock does so only for a turn
-  without one. The alert carries the time of the finish or of its release.
+  identifies the alert instead, also after a reconnect. When the turn is unknown, any alert
+  of that time or later covers it. The alert carries the time of the finish or of its release.
 - `updatedAt` orders two views of a conversation. An answer older than the live directory's row
   decides nothing.
 - Read by the owner: the unread mark is gone and no new turn shows. Paseo clears the mark for a
@@ -57,7 +67,13 @@ A missing fact, untagged turn or failed read alerts, as in 0003 item 7.
   visible and does not alert.
 - If a turn's start cleared the unread mark, reading the conversation while that turn runs
   changes nothing Paseo reports. An undelivered alert of the turn before is then still sent.
-- The journal keeps which conversation has a silent finish, for seven days. After a reconnect or
+- The journal keeps which turn is a conversation's silent finish, for seven days. After a reconnect or
   restart an unread one is decided again however old it is; one whose mark a running turn cleared
   meanwhile is not. Archiving or removing the conversation drops it.
-- Without the live directory, a finish and a next turn between two polls stay unseen.
+- Without the live directory or while disconnected, a finish and a next turn between two views
+  stay unseen, so the owner's finish does not alert if a self-started one followed meanwhile.
+- A finish directly followed by a queued message alerts only from the live directory and only with
+  the completion stamp. Paseo versions or providers without `turnMetrics` give no evidence; that
+  reply then waits for the conversation's next alert.
+- A question does not remove an older finish from the companion's queue. The phone replaces it on
+  display.
