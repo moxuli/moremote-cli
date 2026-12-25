@@ -1,14 +1,5 @@
 # Project state
 
-Unreleased, 2026-12-25. [Self-started turns](decisions/0006-self-started-turns.md): the
-owner's finished turn alerts while work is awaited, a self-started one only when it is the
-last. After review, one record per finished turn decides instead of shared state per
-conversation; a silent finish survives reconnects. A second review added turns nobody
-spoke in, finishes followed by a queued message, one alert across reconnects without a timeline
-and the lock screen's final announcement. `npm run check` passed ten times in a row on 553ba1f:
-463 tests, 462 passed, one Linux-only test skipped. Tests that start a process allow for a slow
-start, and none starts the Paseo installed on the machine. No npm release.
-
 Unreleased. [Host connection codes](specs/01-architecture.md#host-connection-codes)
 combine the running daemon's relay with Tailscale and explicitly selected
 LAN routes. LAN codes require an accepted Bonjour hostname and an anonymous
@@ -23,6 +14,12 @@ No new cloud API or migration is required.
 The [event-driven delivery decision](decisions/0002-event-driven-delivery.md)
 records why idle queue reads were removed, why notification actions open the
 conversation, and why terminal activities can use an already verified title.
+
+## Public 0.1.25 — 2026-12-25 UTC
+
+[Release and verification](releases/v0.1.25.md): the owner's finished reply alerts
+while work is awaited, and self-started turns alert only once, at the last one.
+Next: a live check with a physical phone.
 
 ## Public 0.1.24 — 2026-12-21 UTC
 
