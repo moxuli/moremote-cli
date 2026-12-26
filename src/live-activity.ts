@@ -50,7 +50,11 @@ export interface LiveContribution {
   expiresAt: number;
   candidates: Candidate[];
 }
-interface Cycle { lastUserAt: number; turnId: string | null; cycle: string }
+interface Cycle {
+  lastUserAt: number; turnId: string | null; cycle: string;
+  /** The first start known in this cycle, in milliseconds. Records written before 0.1.26 have none. */
+  startedAt?: number;
+}
 interface Publication {
   registrationId: string;
   fingerprint: string;
@@ -132,7 +136,11 @@ export class LiveActivityPublisher {
       const previous = old?.cycles[agent.id], turnId = agent.activeTurn?.turnId ?? null;
       const cycle = !turnId && previous?.lastUserAt === lastUserAt ? previous.cycle
         : tag(key, [interest.hostLifetime, agent.id, lastUserAt, turnId ?? '']);
-      cycles[agent.id] = { lastUserAt, turnId, cycle };
+      // The first known start stays for the whole cycle, also when the turn has gone while a finish settles.
+      const reported = time(agent.activeTurn?.startedAt);
+      const startedAt = (previous?.cycle === cycle ? previous.startedAt : undefined)
+        ?? (reported !== null && reported <= now ? reported : undefined);
+      cycles[agent.id] = { lastUserAt, turnId, cycle, ...(startedAt === undefined ? {} : { startedAt }) };
       const phase = phaseFor(agent, now);
       const isTerminal = phase === 'finished' || phase === 'error';
       const title = liveTitle(agent, titleHints, snapshot.agents, snapshot.workspaces ?? [], isTerminal) ?? '会话';
@@ -146,15 +154,17 @@ export class LiveActivityPublisher {
           requiresAttention: phase === 'waiting', isTerminal } };
     }));
     projected.sort((a, b) => a.topic.localeCompare(b.topic));
+    // `startedAt` stays null here on purpose: a start alone never demands a publication, it travels with the next one.
     const fingerprint = canonical(projected);
     if (old?.acknowledged && old.fingerprint === fingerprint && old.contribution.expiresAt - now > 120_000) return;
     const sequence = (old?.sequence ?? 0) + 1, measuredAt = Math.max(now, (old?.contribution.measuredAt ?? -1) + 1);
     const expiresAt = Math.min(interest.deadline, measuredAt + 600_000);
     const candidates = await Promise.all(projected.map(async candidate => {
       const { state, ...routing } = candidate;
+      const startedAt = state.phase === 'running' ? cycles[state.agentId]?.startedAt ?? null : null;
       const plain = { version: 2, subscriptionId: interest.subscriptionId, generation: interest.generation,
         hostID: interest.hostID, hostLifetime: interest.hostLifetime, topic: candidate.topic,
-        state: { ...state, measuredAt, expiresAt } };
+        state: { ...state, startedAt, measuredAt, expiresAt } };
       const payload = await sealDisplay(key, { version: 1, pairId: pair.pairId, id: randomUUID(), channel: 'activityState',
         issuedAt: measuredAt, expiresAt }, plain);
       if (Buffer.byteLength(JSON.stringify(payload)) > 2700) throw Error('LIVE_ACTIVITY_PAYLOAD_LIMIT');

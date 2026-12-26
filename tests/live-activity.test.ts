@@ -214,3 +214,67 @@ test('the first terminal contribution names the conversation while workspace met
   assert.equal((await openDisplay(unnamed.candidates[0].payload)).state.title,'会话');
  });
 });
+
+test('the start of a turn travels along and never causes a publication by itself', async () => {
+  const at = (ms: number) => new Date(ms).toISOString();
+  const turn = (startedAt: number | null, extra: Partial<LiveAgent> = {}): LiveAgent =>
+    ({ ...agent, activeTurn: { turnId: 'turn-one', startedAt: startedAt === null ? null : at(startedAt) }, ...extra });
+  const gone = { activeTurn: null, finishSettling: true };
+  const sequence: { now: number; agent: LiveAgent }[] = [
+    { now: 1100, agent: turn(null) },
+    { now: 1200, agent: turn(1050) },                                              // arrives late
+    { now: 1300, agent: turn(1090) },                                              // changes
+    { now: 1400, agent: { ...agent, ...gone } },                                   // disappears while the finish settles
+    { now: 1500, agent: turn(1050, { title: '新标题' }) },                          // something shown really changes
+    { now: 1600, agent: turn(1400, { title: '新标题' }) },
+    { now: 1700, agent: { ...agent, title: '新标题', ...gone } },
+    { now: 1800, agent: { ...agent, title: '更新的标题', ...gone } },
+    { now: 1900, agent: turn(1050, { title: '更新的标题', pendingPermissions: [{ id: 'q', kind: 'question' }] }) },
+    { now: 2000, agent: { ...agent, title: '更新的标题', lastUserMessageAt: at(1950), activeTurn: { turnId: 'turn-two', startedAt: at(1960) } } },
+  ];
+  const play = async (steps: typeof sequence) => {
+    const sent: { now: number; start: number | null }[] = [];
+    await fixture(async publisher => {
+      const info = await interest();
+      for (const step of steps) {
+        const value = await publisher.prepare(pair, info, { daemonServerId: pair.daemonServerId, hostName: 'machine', agents: [step.agent] }, step.now);
+        if (!value) continue;
+        publisher.acknowledge(pair.pairId, registrationId, value.sequence);
+        const { state } = await openDisplay(value.candidates[0].payload);
+        assert.ok(state.startedAt === null || state.startedAt <= state.measuredAt);
+        sent.push({ now: step.now, start: state.startedAt });
+      }
+    });
+    return sent;
+  };
+  const withStarts = await play(sequence);
+  const without = await play(sequence.map(step => ({ ...step,
+    agent: { ...step.agent, activeTurn: step.agent.activeTurn && { ...step.agent.activeTurn, startedAt: null } } })));
+  assert.deepEqual(withStarts.map(item => item.now), without.map(item => item.now), 'as many publications as without any start');
+  assert.deepEqual(withStarts, [
+    { now: 1100, start: null }, { now: 1500, start: 1050 },
+    { now: 1800, start: 1050 },                                                    // the first known start of the cycle, the turn itself is gone
+    { now: 1900, start: null }, { now: 2000, start: 1960 },                        // a waiting question shows no clock; a new turn has its own
+  ]);
+});
+
+test('a start from the future is not believed, and records without a start still continue their cycle', async () => {
+  await fixture(async (publisher, path) => {
+    const info = await interest(), snapshot = { daemonServerId: pair.daemonServerId, hostName: 'machine' };
+    const early = { ...agent, activeTurn: { turnId: 'turn-one', startedAt: new Date(9_000).toISOString() } };
+    const first = await publisher.prepare(pair, info, { ...snapshot, agents: [early] }, 1100); assert.ok(first);
+    assert.equal((await openDisplay(first.candidates[0].payload)).state.startedAt, null);
+    publisher.acknowledge(pair.pairId, registrationId, first.sequence);
+    // What an installed companion has written: a cycle without a start.
+    const journal = new OperationJournal(path);
+    try {
+      const stored = journal.livePublication<any>(pair.pairId);
+      assert.ok(!('startedAt' in stored.cycles[agent.id]));
+      const restarted = new LiveActivityPublisher(journal);
+      assert.equal(await restarted.prepare(pair, info, { ...snapshot, agents: [agent] }, 1200), undefined, 'an update of the companion sends nothing');
+      const next = await restarted.prepare(pair, info, { ...snapshot, agents: [{ ...agent, title: 'new' }] }, 1300); assert.ok(next);
+      assert.equal(next.candidates[0].cycle, first.candidates[0].cycle);
+      assert.equal((await openDisplay(next.candidates[0].payload)).state.startedAt, 1000);
+    } finally { journal.close(); }
+  });
+});
