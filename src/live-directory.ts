@@ -135,7 +135,7 @@ export class LiveDirectory {
   agent(agentId:string): AgentSnapshotPayload | undefined { return this.rows.get(agentId)?.agent; }
   snapshot(): (AgentSnapshotPayload & {lastTurn?:NonNullable<AgentSnapshotPayload['activeTurn']>})[] | null {
     return this.ready ? structuredClone([...this.rows.values()].map(({agent,started}) =>
-      !agent.activeTurn && started ? {...agent, lastTurn:started} : agent)) : null;
+      started && !agent.activeTurn?.startedAt ? {...agent, lastTurn:started} : agent)) : null;
   }
   workspaces(){return this.workspaceDirectory.snapshot()}
   requestWorkspace(id:string){this.workspaceDirectory.request(id)}

@@ -282,6 +282,34 @@ test('a start the publisher was never woken for comes along once its turn is gon
   });
 });
 
+test('a start the turn told once and then no longer comes along with the next publication', async () => {
+  const at = (ms: number) => new Date(ms).toISOString();
+  for (const [name, extra, start] of [
+    ['the same turn', { lastTurn: { turnId: 'turn-one', startedAt: at(1050) } }, 1050],
+    ['with one more message of the owner', { lastTurn: { turnId: 'turn-one', startedAt: at(1050) }, lastUserMessageAt: at(1150) }, 1050],
+    ['another turn', { lastTurn: { turnId: 'turn-two', startedAt: at(1050) } }, null],
+  ] as const) await fixture(async publisher => {
+    const info = await interest(), snapshot = { daemonServerId: pair.daemonServerId, hostName: 'machine' };
+    const running = { ...agent, activeTurn: { turnId: 'turn-one', startedAt: null } };
+    const first = await publisher.prepare(pair, info, { ...snapshot, agents: [running] }, 1100); assert.ok(first);
+    publisher.acknowledge(pair.pairId, registrationId, first.sequence);
+    assert.equal(await publisher.prepare(pair, info, { ...snapshot, agents: [{ ...running, lastTurn: extra.lastTurn }] }, 1160), undefined, 'a start sends nothing');
+    const next = await publisher.prepare(pair, info, { ...snapshot, agents: [{ ...running, title: 'new', ...extra }] }, 1200); assert.ok(next, name);
+    assert.equal((await openDisplay(next.candidates[0].payload)).state.startedAt, start, name);
+  });
+});
+
+test('a known start stays when the owner adds a message to the running turn', async () => {
+  await fixture(async publisher => {
+    const info = await interest(), snapshot = { daemonServerId: pair.daemonServerId, hostName: 'machine' };
+    const first = await publisher.prepare(pair, info, { ...snapshot, agents: [agent] }, 1100); assert.ok(first);
+    publisher.acknowledge(pair.pairId, registrationId, first.sequence);
+    const later = { ...agent, lastUserMessageAt: new Date(1150).toISOString(), activeTurn: { turnId: 'turn-one', startedAt: new Date(1150).toISOString() } };
+    const next = await publisher.prepare(pair, info, { ...snapshot, agents: [later] }, 1200); assert.ok(next);
+    assert.equal((await openDisplay(next.candidates[0].payload)).state.startedAt, 1000);
+  });
+});
+
 test('a start from the future is not believed, and records without a start still continue their cycle', async () => {
   await fixture(async (publisher, path) => {
     const info = await interest(), snapshot = { daemonServerId: pair.daemonServerId, hostName: 'machine' };

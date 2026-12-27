@@ -13,7 +13,7 @@ export interface LiveAgent {
   createdAt: string;
   lastUserMessageAt: string | null;
   activeTurn?: { turnId: string; startedAt: string | null } | null;
-  /** The turn that has just gone, with the start the directory last heard of it. */
+  /** The start the directory last heard of a turn that has just gone, or that no longer tells it. */
   lastTurn?: { turnId: string; startedAt: string | null };
   pendingPermissions: readonly { id: string; kind?: string }[];
   requiresAttention?: boolean;
@@ -138,10 +138,13 @@ export class LiveActivityPublisher {
       const previous = old?.cycles[agent.id], turnId = agent.activeTurn?.turnId ?? null;
       const cycle = !turnId && previous?.lastUserAt === lastUserAt ? previous.cycle
         : tag(key, [interest.hostLifetime, agent.id, lastUserAt, turnId ?? '']);
-      // The first known start stays for the whole cycle, also when the turn has gone while a finish settles.
-      const known = agent.activeTurn ?? (previous?.cycle === cycle && agent.lastTurn?.turnId === previous.turnId ? agent.lastTurn : undefined);
+      // The first known start stays for the whole turn: also when the owner adds a message, when the turn no longer
+      // tells it, and when the turn has gone while a finish settles.
+      const continues = previous?.cycle === cycle || !!turnId && previous?.turnId === turnId;
+      const round = turnId ?? (continues ? previous?.turnId : null);
+      const known = agent.activeTurn?.startedAt ? agent.activeTurn : round && agent.lastTurn?.turnId === round ? agent.lastTurn : undefined;
       const reported = time(known?.startedAt);
-      const startedAt = (previous?.cycle === cycle ? previous.startedAt : undefined)
+      const startedAt = (continues ? previous?.startedAt : undefined)
         ?? (reported !== null && reported <= now ? reported : undefined);
       cycles[agent.id] = { lastUserAt, turnId, cycle, ...(startedAt === undefined ? {} : { startedAt }) };
       const phase = phaseFor(agent, now);

@@ -35,9 +35,11 @@ test('a start that comes late wakes nobody and stays with its turn',()=>{
  const before=changes;
  update(agent(2,'one',start),1);assert.equal(changes,before,'a start alone is no reason to do anything');
  update(agent(3,'one'),2);
+ assert.deepEqual(directory.snapshot()?.[0].lastTurn,{turnId:'one',startedAt:start},'the turn runs on and does not tell it again');
+ assert.equal(directory.snapshot()?.[0].activeTurn?.turnId,'one');
  update(agent(4,null),3);
  assert.deepEqual(directory.snapshot()?.[0].lastTurn,{turnId:'one',startedAt:start});
- update(agent(5,'two',null,'2026-01-01T00:00:05Z'),4);update(agent(6,null,null,'2026-01-01T00:00:05Z'),5);
+ update(agent(5,'two',null,'2026-01-01T00:00:05Z'),4);assert.equal(directory.snapshot()?.[0].lastTurn,undefined);update(agent(6,null,null,'2026-01-01T00:00:05Z'),5);
  assert.equal(directory.snapshot()?.[0].lastTurn,undefined,'the next round does not inherit it');
  directory.stop();
 });
