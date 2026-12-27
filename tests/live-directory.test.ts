@@ -22,6 +22,26 @@ test('live observation is opt-in; released/older snapshots cannot resurrect disp
  assert.equal(directory.snapshot(),null,'a changed source generation requires a new authoritative snapshot');
 });
 
+test('a start that comes late wakes nobody and stays with its turn',()=>{
+ let observer:any,changes=0;
+ const sdk={observeAgents(){return {ready:Promise.resolve({}),subscribe(value:any){observer=value;return()=>{}},async release(){}}},
+  observeWorkspaces(){return {ready:Promise.resolve({}),subscribe(){return()=>{}},async release(){}}}} as any;
+ const directory=new LiveDirectory(sdk,()=>{changes++});directory.setEnabled(true);
+ const agent=(seconds:number,turnId:string|null,startedAt:string|null=null,said='2026-01-01T00:00:00Z')=>({id:'a',title:'t',status:'running',
+  pendingPermissions:[],lastUserMessageAt:said,updatedAt:`2026-01-01T00:00:0${seconds}Z`,activeTurn:turnId?{turnId,startedAt}:null});
+ const update=(value:any,seq:number)=>observer.update({type:'agent_update',payload:{kind:'upsert',agent:value,generation:'one',seq}});
+ const start='2026-01-01T00:00:01.000Z';
+ observer.snapshot({entries:[{agent:agent(1,'one')}],sync:{generation:'one',headSeq:0}});
+ const before=changes;
+ update(agent(2,'one',start),1);assert.equal(changes,before,'a start alone is no reason to do anything');
+ update(agent(3,'one'),2);
+ update(agent(4,null),3);
+ assert.deepEqual(directory.snapshot()?.[0].lastTurn,{turnId:'one',startedAt:start});
+ update(agent(5,'two',null,'2026-01-01T00:00:05Z'),4);update(agent(6,null,null,'2026-01-01T00:00:05Z'),5);
+ assert.equal(directory.snapshot()?.[0].lastTurn,undefined,'the next round does not inherit it');
+ directory.stop();
+});
+
 test('an authoritative workspace without a title clears its name; removal remains unknown',()=>{
  const reads:any[]=[];
  const sdk={getLastServerInfoMessage(){return {features:{ownedSubscriptions:true}}},

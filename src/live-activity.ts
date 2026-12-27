@@ -13,6 +13,8 @@ export interface LiveAgent {
   createdAt: string;
   lastUserMessageAt: string | null;
   activeTurn?: { turnId: string; startedAt: string | null } | null;
+  /** The turn that has just gone, with the start the directory last heard of it. */
+  lastTurn?: { turnId: string; startedAt: string | null };
   pendingPermissions: readonly { id: string; kind?: string }[];
   requiresAttention?: boolean;
   attentionReason?: string | null;
@@ -137,7 +139,8 @@ export class LiveActivityPublisher {
       const cycle = !turnId && previous?.lastUserAt === lastUserAt ? previous.cycle
         : tag(key, [interest.hostLifetime, agent.id, lastUserAt, turnId ?? '']);
       // The first known start stays for the whole cycle, also when the turn has gone while a finish settles.
-      const reported = time(agent.activeTurn?.startedAt);
+      const known = agent.activeTurn ?? (previous?.cycle === cycle && agent.lastTurn?.turnId === previous.turnId ? agent.lastTurn : undefined);
+      const reported = time(known?.startedAt);
       const startedAt = (previous?.cycle === cycle ? previous.startedAt : undefined)
         ?? (reported !== null && reported <= now ? reported : undefined);
       cycles[agent.id] = { lastUserAt, turnId, cycle, ...(startedAt === undefined ? {} : { startedAt }) };
@@ -156,7 +159,12 @@ export class LiveActivityPublisher {
     projected.sort((a, b) => a.topic.localeCompare(b.topic));
     // `startedAt` stays null here on purpose: a start alone never demands a publication, it travels with the next one.
     const fingerprint = canonical(projected);
-    if (old?.acknowledged && old.fingerprint === fingerprint && old.contribution.expiresAt - now > 120_000) return;
+    if (old?.acknowledged && old.fingerprint === fingerprint && old.contribution.expiresAt - now > 120_000) {
+      // Nothing to send, but a start that came late is kept for the next publication of its cycle.
+      if (Object.entries(cycles).some(([id, cycle]) => cycle.startedAt !== old.cycles[id]?.startedAt))
+        this.journal.saveLivePublication(pair.pairId, old.deadline, { ...old, cycles } satisfies Publication);
+      return;
+    }
     const sequence = (old?.sequence ?? 0) + 1, measuredAt = Math.max(now, (old?.contribution.measuredAt ?? -1) + 1);
     const expiresAt = Math.min(interest.deadline, measuredAt + 600_000);
     const candidates = await Promise.all(projected.map(async candidate => {

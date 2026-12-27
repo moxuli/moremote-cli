@@ -225,7 +225,7 @@ test('the start of a turn travels along and never causes a publication by itself
     { now: 1200, agent: turn(1050) },                                              // arrives late
     { now: 1300, agent: turn(1090) },                                              // changes
     { now: 1400, agent: { ...agent, ...gone } },                                   // disappears while the finish settles
-    { now: 1500, agent: turn(1050, { title: '新标题' }) },                          // something shown really changes
+    { now: 1500, agent: { ...agent, ...gone, title: '新标题' } },                   // something shown really changes, the start is not told again
     { now: 1600, agent: turn(1400, { title: '新标题' }) },
     { now: 1700, agent: { ...agent, title: '新标题', ...gone } },
     { now: 1800, agent: { ...agent, title: '更新的标题', ...gone } },
@@ -256,6 +256,30 @@ test('the start of a turn travels along and never causes a publication by itself
     { now: 1800, start: 1050 },                                                    // the first known start of the cycle, the turn itself is gone
     { now: 1900, start: null }, { now: 2000, start: 1960 },                        // a waiting question shows no clock; a new turn has its own
   ]);
+});
+
+test('a start the publisher was never woken for comes along once its turn is gone', async () => {
+  await fixture(async publisher => {
+    const info = await interest(), snapshot = { daemonServerId: pair.daemonServerId, hostName: 'machine' };
+    const running = { ...agent, activeTurn: { turnId: 'turn-one', startedAt: null } };
+    const settling = { ...agent, activeTurn: null, finishSettling: true, title: 'new' };
+    const started = async (turnId: string) => {
+      const first = await publisher.prepare(pair, info, { ...snapshot, agents: [running] }, 1100); assert.ok(first);
+      publisher.acknowledge(pair.pairId, registrationId, first.sequence);
+      const next = await publisher.prepare(pair, info,
+        { ...snapshot, agents: [{ ...settling, lastTurn: { turnId, startedAt: new Date(1050).toISOString() } }] }, 1200); assert.ok(next);
+      return (await openDisplay(next.candidates[0].payload)).state.startedAt;
+    };
+    assert.equal(await started('turn-one'), 1050);
+  });
+  await fixture(async publisher => {
+    const info = await interest(), snapshot = { daemonServerId: pair.daemonServerId, hostName: 'machine' };
+    const first = await publisher.prepare(pair, info, { ...snapshot, agents: [{ ...agent, activeTurn: { turnId: 'turn-one', startedAt: null } }] }, 1100); assert.ok(first);
+    publisher.acknowledge(pair.pairId, registrationId, first.sequence);
+    const other = await publisher.prepare(pair, info, { ...snapshot, agents: [{ ...agent, activeTurn: null, finishSettling: true, title: 'new',
+      lastTurn: { turnId: 'turn-two', startedAt: new Date(1050).toISOString() } }] }, 1200); assert.ok(other);
+    assert.equal((await openDisplay(other.candidates[0].payload)).state.startedAt, null, 'the start of another turn is not borrowed');
+  });
 });
 
 test('a start from the future is not believed, and records without a start still continue their cycle', async () => {

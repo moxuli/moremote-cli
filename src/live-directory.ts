@@ -14,6 +14,8 @@ interface LiveRow {
   /** The last observation of a turn that ended before its result was published. */
   ending?: AgentSnapshotPayload;
   terminal?: ConfirmedTerminal;
+  /** The latest turn whose start is known. A start alone changes nothing on the phone, so it is only kept here. */
+  started?: NonNullable<AgentSnapshotPayload['activeTurn']>;
 }
 
 /** A separately owned local directory. Workspace decoration follows an active phone activity. */
@@ -39,7 +41,7 @@ export class LiveDirectory {
         if (this.owner !== owner) return;
         this.rows.clear();
         this.generation = value.sync?.generation; this.head = value.sync?.headSeq ?? -1;
-        for (const {agent} of value.entries.slice(0,100)) this.rows.set(agent.id, {agent});
+        for (const {agent} of value.entries.slice(0,100)) this.rows.set(agent.id, {agent, started:startedTurn(agent)});
         this.ready = true;
         this.changed();
       },
@@ -73,12 +75,14 @@ export class LiveDirectory {
         }
         const needsUpdate=!row||!isDeepStrictEqual(displayState(row.agent),displayState(agent));
         const terminal = confirmed && sameAnchor(agent, confirmed) && !active(agent) ? confirmed : undefined;
+        const started = startedTurn(agent, previous && sameAnchor(previous, agent) ? row?.started : undefined);
         if (row && sameTurn) {
           row.agent = agent;
+          row.started = started;
           row.terminal = terminal;
           row.ending = ending;
         } else {
-          this.rows.set(id, {agent, terminal, ending});
+          this.rows.set(id, {agent, terminal, ending, started});
         }
         // Keep active and waiting targets before older idle history within the bounded directory.
         if (this.rows.size > 100) {
@@ -129,7 +133,10 @@ export class LiveDirectory {
     };
   }
   agent(agentId:string): AgentSnapshotPayload | undefined { return this.rows.get(agentId)?.agent; }
-  snapshot(): AgentSnapshotPayload[] | null { return this.ready ? structuredClone([...this.rows.values()].map(row => row.agent)) : null; }
+  snapshot(): (AgentSnapshotPayload & {lastTurn?:NonNullable<AgentSnapshotPayload['activeTurn']>})[] | null {
+    return this.ready ? structuredClone([...this.rows.values()].map(({agent,started}) =>
+      !agent.activeTurn && started ? {...agent, lastTurn:started} : agent)) : null;
+  }
   workspaces(){return this.workspaceDirectory.snapshot()}
   requestWorkspace(id:string){this.workspaceDirectory.request(id)}
   stop() {
@@ -145,6 +152,12 @@ function displayState(agent:AgentSnapshotPayload){
     (agent.pendingPermissions??[]).map(request=>[request.id,request.kind])];
 }
 function active(agent: AgentSnapshotPayload) { return !!agent.activeTurn || agent.pendingPermissions.length > 0 || ['running','initializing'].includes(agent.status); }
+
+function startedTurn(agent:AgentSnapshotPayload, known?:LiveRow['started']) {
+  const turn = agent.activeTurn;
+  if (turn?.startedAt) return turn;
+  return !turn || turn.turnId === known?.turnId ? known : undefined;
+}
 
 function sameAnchor(left:TurnAnchor, right:TurnAnchor) {
   return left.lastUserMessageAt === right.lastUserMessageAt && left.workspaceId === right.workspaceId;
