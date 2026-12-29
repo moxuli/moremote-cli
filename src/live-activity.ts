@@ -13,7 +13,7 @@ export interface LiveAgent {
   createdAt: string;
   lastUserMessageAt: string | null;
   activeTurn?: { turnId: string; startedAt: string | null } | null;
-  /** The directory's first valid start if the current snapshot omits or revises it. */
+  /** Latest observed turn and its first valid start, if known. */
   lastTurn?: { turnId: string; startedAt: string | null };
   pendingPermissions: readonly { id: string; kind?: string }[];
   requiresAttention?: boolean;
@@ -141,15 +141,16 @@ export class LiveActivityPublisher {
       const previous = old?.cycles[agent.id], turnId = agent.activeTurn?.turnId ?? null;
       const cycle = !turnId && previous?.lastUserAt === lastUserAt ? previous.cycle
         : tag(key, [interest.hostLifetime, agent.id, lastUserAt, turnId ?? '']);
-      // The first known start stays for the whole turn: also when the owner adds a message, when the turn no longer
-      // tells it, and when the turn has gone while a finish settles.
-      const continues = previous?.cycle === cycle || !!turnId && previous?.turnId === turnId;
-      const round = turnId ?? (continues ? previous?.turnId : null);
+      // An automatic turn can start and settle between samples without changing the routing cycle.
+      // A different last turn rules out the old clock, but cannot start one for that cycle on its own.
+      const continues = turnId ? previous?.turnId === turnId
+        : previous?.cycle === cycle && (!agent.lastTurn || agent.lastTurn.turnId === previous.turnId);
+      const clock = continues ? previous : undefined;
+      const round = turnId ?? clock?.turnId ?? null;
       const known = round && agent.lastTurn?.turnId === round ? agent.lastTurn : agent.activeTurn;
       const reported = time(known?.startedAt);
-      const startedAt = (continues ? previous?.startedAt : undefined)
-        ?? (reported !== null && reported <= now ? reported : undefined);
-      cycles[agent.id] = { lastUserAt, turnId, cycle, ...(startedAt === undefined ? {} : { startedAt }) };
+      const startedAt = clock?.startedAt ?? (reported !== null && reported <= now ? reported : undefined);
+      cycles[agent.id] = { lastUserAt, turnId: round, cycle, ...(startedAt === undefined ? {} : { startedAt }) };
       const phase = phaseFor(agent, now);
       const isTerminal = phase === 'finished' || phase === 'error';
       const title = liveTitle(agent, titleHints, snapshot.agents, snapshot.workspaces ?? [], isTerminal) ?? '会话';
@@ -166,8 +167,9 @@ export class LiveActivityPublisher {
     // `startedAt` stays null here on purpose: a start alone never demands a publication, it travels with the next one.
     const fingerprint = canonical(projected);
     if (old?.acknowledged && old.fingerprint === fingerprint && old.contribution.expiresAt - now > 120_000) {
-      // Nothing to send, but a start that came late is kept for the next publication of its cycle.
-      if (Object.entries(cycles).some(([id, cycle]) => cycle.startedAt !== old.cycles[id]?.startedAt))
+      // Persist late starts and invalidations without changing the acknowledged payload.
+      if (Object.entries(cycles).some(([id, cycle]) => cycle.startedAt !== old.cycles[id]?.startedAt
+        || cycle.turnId !== old.cycles[id]?.turnId))
         this.journal.saveLivePublication(pair.pairId, old.deadline, { ...old, cycles } satisfies Publication);
       return;
     }

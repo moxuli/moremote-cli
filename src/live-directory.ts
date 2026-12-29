@@ -14,8 +14,8 @@ interface LiveRow {
   /** The last observation of a turn that ended before its result was published. */
   ending?: AgentSnapshotPayload;
   terminal?: ConfirmedTerminal;
-  /** The first valid start seen for this turn, even before the publisher wakes. */
-  started?: NonNullable<AgentSnapshotPayload['activeTurn']>;
+  /** Keep the turn ID even when its start is unknown so a skipped turn can retire the previous clock. */
+  timing?: NonNullable<AgentSnapshotPayload['activeTurn']>;
 }
 
 /** A separately owned local directory. Workspace decoration follows an active phone activity. */
@@ -41,7 +41,7 @@ export class LiveDirectory {
         if (this.owner !== owner) return;
         this.rows.clear();
         this.generation = value.sync?.generation; this.head = value.sync?.headSeq ?? -1;
-        for (const {agent} of value.entries.slice(0,100)) this.rows.set(agent.id, {agent, started:startedTurn(agent)});
+        for (const {agent} of value.entries.slice(0,100)) this.rows.set(agent.id, {agent, timing:turnTiming(agent)});
         this.ready = true;
         this.changed();
       },
@@ -75,14 +75,14 @@ export class LiveDirectory {
         }
         const needsUpdate=!row||!isDeepStrictEqual(displayState(row.agent),displayState(agent));
         const terminal = confirmed && sameAnchor(agent, confirmed) && !active(agent) ? confirmed : undefined;
-        const started = startedTurn(agent, row);
+        const timing = turnTiming(agent, row);
         if (row && sameTurn) {
           row.agent = agent;
-          row.started = started;
+          row.timing = timing;
           row.terminal = terminal;
           row.ending = ending;
         } else {
-          this.rows.set(id, {agent, terminal, ending, started});
+          this.rows.set(id, {agent, terminal, ending, timing});
         }
         // Keep active and waiting targets before older idle history within the bounded directory.
         if (this.rows.size > 100) {
@@ -134,8 +134,8 @@ export class LiveDirectory {
   }
   agent(agentId:string): AgentSnapshotPayload | undefined { return this.rows.get(agentId)?.agent; }
   snapshot(): (AgentSnapshotPayload & {lastTurn?:NonNullable<AgentSnapshotPayload['activeTurn']>})[] | null {
-    return this.ready ? structuredClone([...this.rows.values()].map(({agent,started}) =>
-      started && started.startedAt !== agent.activeTurn?.startedAt ? {...agent, lastTurn:started} : agent)) : null;
+    return this.ready ? structuredClone([...this.rows.values()].map(({agent,timing}) =>
+      timing && timing.startedAt !== agent.activeTurn?.startedAt ? {...agent, lastTurn:timing} : agent)) : null;
   }
   workspaces(){return this.workspaceDirectory.snapshot()}
   requestWorkspace(id:string){this.workspaceDirectory.request(id)}
@@ -153,14 +153,14 @@ function displayState(agent:AgentSnapshotPayload){
 }
 function active(agent: AgentSnapshotPayload) { return !!agent.activeTurn || agent.pendingPermissions.length > 0 || ['running','initializing'].includes(agent.status); }
 
-function startedTurn(agent: AgentSnapshotPayload, previous?: LiveRow) {
+function turnTiming(agent: AgentSnapshotPayload, previous?: LiveRow) {
   const turn = agent.activeTurn;
   // Without a turn ID only an unchanged anchor can link a settling finish.
-  if (!turn) return previous && sameAnchor(previous.agent, agent) ? previous.started : undefined;
+  if (!turn) return previous && sameAnchor(previous.agent, agent) ? previous.timing : undefined;
   // Steering changes the last message, but not the start of the running turn.
-  if (previous?.started?.turnId === turn.turnId) return previous.started;
+  if (previous?.timing?.turnId === turn.turnId && previous.timing.startedAt) return previous.timing;
   const start = Date.parse(turn.startedAt ?? '');
-  return start >= 0 && start <= Date.now() ? turn : undefined;
+  return start >= 0 && start <= Date.now() ? turn : { turnId: turn.turnId, startedAt: null };
 }
 
 function sameAnchor(left:TurnAnchor, right:TurnAnchor) {

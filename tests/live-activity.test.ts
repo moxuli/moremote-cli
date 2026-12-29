@@ -421,3 +421,67 @@ test('late turn starts survive steering through the directory and publication ga
     [480_080, 5, 'running', base + 480_055], [480_090, 6, 'finished', null],
   ]);
 });
+
+for (const settling of [false, true]) for (const start of [1150, null]) {
+  test(`unsampled automatic turn never inherits the previous clock (settling=${settling}, start=${start})`, async t => {
+    let now = 1100;
+    t.mock.method(Date, 'now', () => now);
+    await fixture(async (publisher, _, journal) => {
+      const posts: string[] = [];
+      const cloud = new CloudClient('https://example.test', pair.pairId, pair.hostToken, false, async (_, init) => {
+        posts.push(String(init?.body));
+        if (posts.length === 2) throw Error('LOST_ACK');
+        return Response.json({ ok: true, attention: [], activity: { accepted: true } },
+          { headers: { 'x-moremote-live-activity': '2' } });
+      });
+      cloud.liveActivityV2 = true;
+      cloud.liveActivityInterest = await interest();
+      let observer: any, sent: string | undefined;
+      const sdk = { observeAgents: () => ({ ready: Promise.resolve(), async release() {},
+        subscribe(value: any) { observer = value; return () => {}; } }) };
+      const directory = new LiveDirectory(sdk as any);
+      directory.setEnabled(true, false);
+      t.after(() => directory.stop());
+      const update = (row: LiveAgent) => observer.update({ type: 'agent_update', payload: {
+        kind: 'upsert', agent: { ...row, updatedAt: new Date(now).toISOString() }, seq: now } });
+      async function sample() {
+        const snapshot = { daemonServerId: pair.daemonServerId, hostName: 'machine', agents: directory.snapshot()! };
+        const observation = liveObservation(snapshot)!;
+        if (!publisher.needsPublication(pair.pairId, registrationId, observation, sent)) return;
+        const recovering = publisher.hasUnacknowledged(pair.pairId, registrationId);
+        await publishEvents(pair, cloud, journal, publisher, snapshot, true);
+        if (!recovering) sent = observation.key;
+      }
+
+      observer.snapshot({ entries: [{ agent }] });
+      await sample();
+      now = 1200;
+      update({ ...agent, activeTurn: { turnId: 'turn-two', startedAt: start === null ? null : new Date(start).toISOString() } });
+      // Only the directory saw turn two running. No user message separates these turns.
+      now = 1300;
+      const gone = { ...agent, activeTurn: null, status: settling ? 'idle' : 'running', finishSettling: settling };
+      update(gone);
+      assert.equal(directory.snapshot()![0].lastTurn?.turnId, 'turn-two');
+      if (settling) {
+        now = 1400;
+        update({ ...gone, title: 'Renamed' });
+      } else {
+        await sample();
+        assert.equal(posts.length, 1, 'the clock alone cannot cause a request');
+        publisher = new LiveActivityPublisher(journal);
+        observer.snapshot({ entries: [{ agent: gone }] }); // No directory hint survives this refresh.
+        now = 481_100;
+      }
+      await assert.rejects(sample(), /LOST_ACK/);
+      now++;
+      await sample();
+      await sample();
+      assert.equal(posts.length, 3);
+      assert.equal(posts[2], posts[1], 'retry the exact original request');
+      const candidates = posts.map(body => JSON.parse(body).activity.candidates[0]);
+      assert.ok(candidates.every(row => row.cycle === candidates[0].cycle && row.phase === 'running'));
+      const starts = await Promise.all(candidates.map(async row => (await openDisplay(row.payload)).state.startedAt));
+      assert.deepEqual(starts, [1000, null, null], 'a conflicting turn invalidates the clock, including on retry');
+    });
+  });
+}

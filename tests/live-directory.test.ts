@@ -40,7 +40,7 @@ test('a start that comes late wakes nobody and stays with its turn',()=>{
  update(agent(4,null),3);
  assert.deepEqual(directory.snapshot()?.[0].lastTurn,{turnId:'one',startedAt:start});
  update(agent(5,'two',null,'2026-01-01T00:00:05Z'),4);assert.equal(directory.snapshot()?.[0].lastTurn,undefined);update(agent(6,null,null,'2026-01-01T00:00:05Z'),5);
- assert.equal(directory.snapshot()?.[0].lastTurn,undefined,'the next round does not inherit it');
+ assert.deepEqual(directory.snapshot()?.[0].lastTurn,{turnId:'two',startedAt:null},'keep the new ID without inheriting the old clock');
  directory.stop();
 });
 

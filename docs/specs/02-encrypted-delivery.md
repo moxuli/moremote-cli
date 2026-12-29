@@ -215,6 +215,9 @@ The encrypted v2 display carries the running turn's first valid start in
 `state.startedAt` as nonnegative Unix milliseconds no later than measurement.
 Other phases and unknown starts use null. A later message in the same turn
 does not reset the clock. A different turn never inherits the previous start.
+If an automatic turn starts and settles between samples, its ID invalidates
+the previous clock even when the last user message is unchanged. Without an
+active sample for the new turn the clock stays unknown. Routing is unchanged.
 The directory remembers a late start locally until a display change or renewal.
 Timing alone changes neither discovery nor publication demand. Old journal
 cycles without a start remain valid, and retries reuse the original ciphertext.

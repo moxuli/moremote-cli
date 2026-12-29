@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Show elapsed time for running turns in Live Activities when the computer knows the start. A follow-up in the same turn keeps the original time without extra cloud requests.
+- Clear the earlier timer when an automatic turn starts and settles between display updates.
 
 ## 0.1.25 — 2026-12-25
 
