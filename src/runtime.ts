@@ -245,8 +245,8 @@ export async function runRuntime(dir:string,version?:string){
  }
  if(cloud.sleeping)continue;
  const interest=cloud.liveActivityInterest;
- const update=display&&observation&&interest&&(observation.key!==display.sent||
-   observation.active&&livePublisher.needsRenewal(pair.pairId,interest.registrationId))?liveSnapshot:null;
+ const update=display&&observation&&interest&&livePublisher.needsPublication(
+   pair.pairId,interest.registrationId,observation,display.sent)?liveSnapshot:null;
  if(pending||update)try{
   const recovering=!!update&&!!interest&&livePublisher.hasUnacknowledged(pair.pairId,interest.registrationId);
   const registrationChanged=await publishEvents(pair,cloud,journal,livePublisher,update,detailsCurrent,allowUngatedRequests);

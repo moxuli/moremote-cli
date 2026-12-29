@@ -13,7 +13,7 @@ export interface LiveAgent {
   createdAt: string;
   lastUserMessageAt: string | null;
   activeTurn?: { turnId: string; startedAt: string | null } | null;
-  /** The start the directory last heard of a turn that has just gone, or that no longer tells it. */
+  /** The directory's first valid start if the current snapshot omits or revises it. */
   lastTurn?: { turnId: string; startedAt: string | null };
   pendingPermissions: readonly { id: string; kind?: string }[];
   requiresAttention?: boolean;
@@ -54,7 +54,7 @@ export interface LiveContribution {
 }
 interface Cycle {
   lastUserAt: number; turnId: string | null; cycle: string;
-  /** The first start known in this cycle, in milliseconds. Records written before 0.1.26 have none. */
+  /** The first start known in this cycle, in milliseconds. Older records have none. */
   startedAt?: number;
 }
 interface Publication {
@@ -99,6 +99,9 @@ export class LiveActivityPublisher {
     return previous?.registrationId===registrationId&&!previous.acknowledged&&!previous.stopped
       && previous.contribution.expiresAt>now;
   }
+  needsPublication(pairId: string, registrationId: string, observation: { key: string; active: boolean }, sent?: string) {
+    return observation.key !== sent || observation.active && this.needsRenewal(pairId, registrationId);
+  }
   needsRenewal(pairId:string, registrationId:string, now=Date.now()){
     const old=this.journal.livePublication<Publication>(pairId);
     return old?.registrationId===registrationId&&!old.stopped&&old.deadline>now
@@ -142,7 +145,7 @@ export class LiveActivityPublisher {
       // tells it, and when the turn has gone while a finish settles.
       const continues = previous?.cycle === cycle || !!turnId && previous?.turnId === turnId;
       const round = turnId ?? (continues ? previous?.turnId : null);
-      const known = agent.activeTurn?.startedAt ? agent.activeTurn : round && agent.lastTurn?.turnId === round ? agent.lastTurn : undefined;
+      const known = round && agent.lastTurn?.turnId === round ? agent.lastTurn : agent.activeTurn;
       const reported = time(known?.startedAt);
       const startedAt = (continues ? previous?.startedAt : undefined)
         ?? (reported !== null && reported <= now ? reported : undefined);

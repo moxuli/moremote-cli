@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show elapsed time for running turns in Live Activities when the computer knows the start. A follow-up in the same turn keeps the original time without extra cloud requests.
+
 ## 0.1.25 — 2026-12-25
 
 - Notify when a reply to your own message finishes, even while sub-agents still run or another turn starts right after it. Such a finish could be missed before.

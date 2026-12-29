@@ -14,7 +14,7 @@ interface LiveRow {
   /** The last observation of a turn that ended before its result was published. */
   ending?: AgentSnapshotPayload;
   terminal?: ConfirmedTerminal;
-  /** The latest turn whose start is known. A start alone changes nothing on the phone, so it is only kept here. */
+  /** The first valid start seen for this turn, even before the publisher wakes. */
   started?: NonNullable<AgentSnapshotPayload['activeTurn']>;
 }
 
@@ -75,7 +75,7 @@ export class LiveDirectory {
         }
         const needsUpdate=!row||!isDeepStrictEqual(displayState(row.agent),displayState(agent));
         const terminal = confirmed && sameAnchor(agent, confirmed) && !active(agent) ? confirmed : undefined;
-        const started = startedTurn(agent, previous && sameAnchor(previous, agent) ? row?.started : undefined);
+        const started = startedTurn(agent, row);
         if (row && sameTurn) {
           row.agent = agent;
           row.started = started;
@@ -135,7 +135,7 @@ export class LiveDirectory {
   agent(agentId:string): AgentSnapshotPayload | undefined { return this.rows.get(agentId)?.agent; }
   snapshot(): (AgentSnapshotPayload & {lastTurn?:NonNullable<AgentSnapshotPayload['activeTurn']>})[] | null {
     return this.ready ? structuredClone([...this.rows.values()].map(({agent,started}) =>
-      started && !agent.activeTurn?.startedAt ? {...agent, lastTurn:started} : agent)) : null;
+      started && started.startedAt !== agent.activeTurn?.startedAt ? {...agent, lastTurn:started} : agent)) : null;
   }
   workspaces(){return this.workspaceDirectory.snapshot()}
   requestWorkspace(id:string){this.workspaceDirectory.request(id)}
@@ -153,10 +153,14 @@ function displayState(agent:AgentSnapshotPayload){
 }
 function active(agent: AgentSnapshotPayload) { return !!agent.activeTurn || agent.pendingPermissions.length > 0 || ['running','initializing'].includes(agent.status); }
 
-function startedTurn(agent:AgentSnapshotPayload, known?:LiveRow['started']) {
+function startedTurn(agent: AgentSnapshotPayload, previous?: LiveRow) {
   const turn = agent.activeTurn;
-  if (turn?.startedAt) return turn;
-  return !turn || turn.turnId === known?.turnId ? known : undefined;
+  // Without a turn ID only an unchanged anchor can link a settling finish.
+  if (!turn) return previous && sameAnchor(previous.agent, agent) ? previous.started : undefined;
+  // Steering changes the last message, but not the start of the running turn.
+  if (previous?.started?.turnId === turn.turnId) return previous.started;
+  const start = Date.parse(turn.startedAt ?? '');
+  return start >= 0 && start <= Date.now() ? turn : undefined;
 }
 
 function sameAnchor(left:TurnAnchor, right:TurnAnchor) {

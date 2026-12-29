@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { webcrypto } from 'node:crypto';
 import { OperationJournal } from '../src/journal.ts';
+import { CloudClient } from '../src/cloud-client.ts';
+import { LiveDirectory } from '../src/live-directory.ts';
+import { publishEvents } from '../src/event-publication.ts';
 import { sealEnvelope, decode, presenceTopic } from '../src/crypto.ts';
 import { LiveActivityPublisher, liveObservation, type LiveAgent } from '../src/live-activity.ts';
 
@@ -28,10 +31,10 @@ async function openDisplay(envelope: any) {
   const aad = Buffer.from(JSON.stringify([1, envelope.pairId, envelope.id, envelope.channel, envelope.issuedAt, envelope.expiresAt]));
   return JSON.parse(Buffer.from(await webcrypto.subtle.decrypt({ name: 'AES-GCM', iv: decode(envelope.nonce, 12), additionalData: aad }, k, decode(envelope.ciphertext))).toString());
 }
-async function fixture(body: (publisher: LiveActivityPublisher, path: string) => Promise<void>) {
+async function fixture(body: (publisher: LiveActivityPublisher, path: string, journal: OperationJournal) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'moremote-live-')), path = join(root, 'journal.sqlite');
   const journal = new OperationJournal(path);
-  try { await body(new LiveActivityPublisher(journal), path); }
+  try { await body(new LiveActivityPublisher(journal), path, journal); }
   finally { journal.close(); await rm(root, { recursive: true, force: true }); }
 }
 
@@ -329,4 +332,92 @@ test('a start from the future is not believed, and records without a start still
       assert.equal((await openDisplay(next.candidates[0].payload)).state.startedAt, 1000);
     } finally { journal.close(); }
   });
+});
+
+test('late turn starts survive steering through the directory and publication gate without extra requests', async t => {
+  const base = 1_800_000_000_000;
+  const at = (offset: number) => new Date(base + offset).toISOString();
+  let now = base;
+  t.mock.method(Date, 'now', () => now);
+
+  async function play(timed: boolean) {
+    const posts: { offset: number; body: string }[] = [];
+    await fixture(async (publisher, path, journal) => {
+      now = base;
+      const cloud = new CloudClient('https://example.test', pair.pairId, pair.hostToken, false, async (url, init) => {
+        assert.equal(init?.method, 'POST');
+        assert.ok(String(url).endsWith('/events'));
+        posts.push({ offset: now - base, body: String(init.body) });
+        if (posts.length === 2) throw Error('LOST_ACK');
+        return Response.json({ ok: true, attention: [], activity: { accepted: true } },
+          { headers: { 'x-moremote-live-activity': '2' } });
+      });
+      cloud.liveActivityV2 = true;
+      cloud.liveActivityInterest = await interest(base);
+      let observer: any, wakes = 0, sent: string | undefined;
+      const sdk = { observeAgents: () => ({ ready: Promise.resolve(), async release() {},
+        subscribe(value: any) { observer = value; return () => {}; } }) };
+      const directory = new LiveDirectory(sdk as any, () => { wakes++; });
+      directory.setEnabled(true, false);
+      const running = (turnId: string, startedAt: string | null, user = 0) => ({
+        ...agent, lastUserMessageAt: at(user), activeTurn: { turnId, startedAt: timed ? startedAt : null },
+      });
+      async function cycle(offset: number, row?: LiveAgent) {
+        now = base + offset;
+        if (row) observer.update({ type: 'agent_update', payload: { kind: 'upsert',
+          agent: { ...row, updatedAt: at(offset) }, seq: offset } });
+        const snapshot = { daemonServerId: pair.daemonServerId, hostName: 'machine', agents: directory.snapshot()! };
+        const observation = liveObservation(snapshot)!;
+        const due = publisher.needsPublication(pair.pairId, registrationId, observation, sent);
+        if (offset >= 10 && offset <= 40) assert.equal(due, false, 'timing alone never reaches the publisher');
+        if (!due) return;
+        const recovering = publisher.hasUnacknowledged(pair.pairId, registrationId);
+        await publishEvents(pair, cloud, journal, publisher, snapshot, true);
+        if (!recovering) sent = observation.key;
+      }
+
+      observer.snapshot({ entries: [{ agent: running('one', null) }] });
+      await cycle(0);
+      assert.ok(!('startedAt' in journal.livePublication<any>(pair.pairId).cycles[agent.id]));
+      publisher = new LiveActivityPublisher(journal);
+      sent = undefined;
+      await cycle(1); // Replay the unchanged observation against an older journal without a start.
+      await cycle(10, running('one', 'invalid'));
+      await cycle(20, running('one', at(90_000)));
+      await cycle(30, running('one', at(5)));
+      await cycle(40, running('one', at(25)));
+      assert.equal(wakes, 1);
+      assert.equal(posts.length, 1);
+      await assert.rejects(cycle(50, running('one', null, 45)), /LOST_ACK/);
+      const reopened = new OperationJournal(path);
+      try {
+        publisher = new LiveActivityPublisher(reopened);
+        journal = reopened;
+        sent = undefined;
+        observer.snapshot({ entries: [{ agent: running('one', null, 45) }] });
+        await cycle(60);
+        assert.equal(posts[2].body, posts[1].body, 'retry the exact bytes after restart');
+        await cycle(70);
+        await cycle(480_049);
+        await cycle(480_050);
+        await cycle(480_060, running('two', null, 45));
+        await cycle(480_070, running('two', at(480_055), 45));
+        await cycle(480_080, running('two', at(480_075), 480_075));
+        await cycle(480_090, { ...running('two', null, 480_075), status: 'idle', activeTurn: null,
+          requiresAttention: true, attentionReason: 'finished', attentionTimestamp: at(480_085) });
+      } finally { reopened.close(); directory.stop(); }
+    });
+    return Promise.all(posts.map(async ({ offset, body }) => {
+      const { activity } = JSON.parse(body);
+      const { state } = await openDisplay(activity.candidates[0].payload);
+      return [offset, activity.sequence, state.phase, state.startedAt];
+    }));
+  }
+  const timed = await play(true);
+  assert.deepEqual(await play(false), timed.map(([offset, sequence, phase]) => [offset, sequence, phase, null]));
+  assert.deepEqual(timed, [
+    [0, 1, 'running', null], [50, 2, 'running', base + 5], [60, 2, 'running', base + 5],
+    [480_050, 3, 'running', base + 5], [480_060, 4, 'running', null],
+    [480_080, 5, 'running', base + 480_055], [480_090, 6, 'finished', null],
+  ]);
 });

@@ -209,6 +209,16 @@ the original category/actions/userInfo. No network lookup or extra cloud request
 is required. Missing keys, unavailable extension or invalid preview retain a safe
 localized fallback; an authenticated legacy route may use cached local labels.
 
+## Remote activity timing
+
+The encrypted v2 display carries the running turn's first valid start in
+`state.startedAt` as nonnegative Unix milliseconds no later than measurement.
+Other phases and unknown starts use null. A later message in the same turn
+does not reset the clock. A different turn never inherits the previous start.
+The directory remembers a late start locally until a display change or renewal.
+Timing alone changes neither discovery nor publication demand. Old journal
+cycles without a start remain valid, and retries reuse the original ciphertext.
+
 ## Required evidence
 
 An optional v2 `activityInterest` plaintext may contain `titleHints`, at most32
