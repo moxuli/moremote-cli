@@ -15,6 +15,12 @@ The [event-driven delivery decision](decisions/0002-event-driven-delivery.md)
 records why idle queue reads were removed, why notification actions open the
 conversation, and why terminal activities can use an already verified title.
 
+## Public 0.1.26 — 2026-12-31 UTC
+
+[Release and verification](releases/v0.1.26.md) covers Live Activity timers.
+Follow-ups keep the current turn's start time and short automatic turns
+clear the previous timer.
+
 ## Public 0.1.25 — 2026-12-25 UTC
 
 [Release and verification](releases/v0.1.25.md): the owner's finished reply alerts
